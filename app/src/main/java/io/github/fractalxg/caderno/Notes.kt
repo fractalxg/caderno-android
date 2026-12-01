@@ -1,9 +1,11 @@
 package io.github.fractalxg.caderno
 
 import android.content.Context
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.Executors
 
 internal data class InkPoint(val x: Float, val y: Float, val time: Long, val pressure: Float)
 internal data class PenStroke(val points: List<InkPoint>, val weight: Float)
@@ -12,40 +14,108 @@ internal data class Note(
     val id: String = UUID.randomUUID().toString(),
     val title: String = "",
     val transcript: String = "",
-    val ink: List<PenStroke> = emptyList(),
+    val pages: List<List<PenStroke>> = listOf(emptyList()),
     val updated: Long = System.currentTimeMillis()
 ) {
     val displayTitle get() = title.ifBlank { "Sem título" }
+    val hasInk get() = pages.any { it.isNotEmpty() }
+
+    fun withPage(index: Int, strokes: List<PenStroke>): Note {
+        require(index in 0..pages.size)
+        val updatedPages = pages.toMutableList()
+        if (index == pages.size) updatedPages.add(strokes) else updatedPages[index] = strokes
+        return copy(pages = updatedPages)
+    }
 }
 
 internal class NoteStore(context: Context) {
     private val preferences = context.getSharedPreferences("notes", Context.MODE_PRIVATE)
 
-    fun load(): List<Note> = preferences.all.mapNotNull { (id, raw) ->
-        if (raw !is String) return@mapNotNull null
-        runCatching {
-            val note = JSONObject(raw)
-            Note(
-                id, note.getString("title"), note.getString("transcript"),
-                note.getJSONArray("ink").map { index, strokes ->
-                    val stroke = strokes.getJSONObject(index)
-                    PenStroke(
-                        stroke.getJSONArray("points").map { i, points ->
-                            val point = points.getJSONArray(i)
-                            InkPoint(point.getDouble(0).toFloat(), point.getDouble(1).toFloat(),
-                                point.getLong(2), point.getDouble(3).toFloat())
-                        },
-                        stroke.getDouble("weight").toFloat()
-                    )
-                },
-                note.getLong("updated")
-            )
-        }.onFailure { android.util.Log.e("Caderno", "Falha ao abrir a nota", it) }.getOrNull()
-    }.sortedByDescending(Note::updated)
+    fun load(): List<Note> {
+        val (saved, waiting) = synchronized(lock) { preferences.all to (inFlight + pending) }
+        val notes = saved.mapNotNull { (id, raw) ->
+            (raw as? String)?.let { readNote(id, it) }
+        }.associateByTo(mutableMapOf(), Note::id)
 
-    fun save(note: Note) {
+        // Activity recreation can happen while a snapshot is queued or being written.
+        for ((id, note) in waiting) {
+            if (note == null) notes.remove(id) else notes[id] = note
+        }
+        return notes.values.sortedByDescending(Note::updated)
+    }
+
+    private fun readNote(id: String, raw: String): Note? = runCatching {
+        val note = JSONObject(raw)
+        val pages = note.optJSONArray("pages")?.let { entries ->
+            List(entries.length()) { readStrokes(entries.getJSONArray(it)) }
+        }?.takeIf { it.isNotEmpty() }
+            ?: listOf(readStrokes(note.optJSONArray("ink") ?: JSONArray()))
+
+        Note(id, note.getString("title"), note.getString("transcript"), pages, note.getLong("updated"))
+    }.onFailure { Log.e("Caderno", "Falha ao abrir a nota", it) }.getOrNull()
+
+    fun save(note: Note) = enqueue(note.id, note)
+
+    fun delete(id: String) = enqueue(id, null)
+
+    private fun enqueue(id: String, note: Note?) {
+        synchronized(lock) {
+            pending[id] = note
+            if (!scheduled) {
+                scheduled = true
+                writer.execute(::flush)
+            }
+        }
+    }
+
+    private fun flush() {
+        while (true) {
+            synchronized(lock) {
+                if (pending.isEmpty()) {
+                    scheduled = false
+                    return
+                }
+                inFlight = pending.toMap()
+                pending.clear()
+            }
+            try {
+                val edit = preferences.edit()
+                for ((id, note) in inFlight) {
+                    if (note == null) edit.remove(id) else edit.putString(id, encode(note))
+                }
+                if (!edit.commit()) Log.e("Caderno", "Falha ao gravar a nota em disco")
+            } catch (failure: Exception) {
+                Log.e("Caderno", "Falha ao salvar a nota", failure)
+            } finally {
+                synchronized(lock) { inFlight = emptyMap() }
+            }
+        }
+    }
+
+    private companion object {
+        val writer = Executors.newSingleThreadExecutor()
+        val lock = Any()
+        val pending = mutableMapOf<String, Note?>()
+        var inFlight = emptyMap<String, Note?>()
+        var scheduled = false
+    }
+}
+
+private fun readStrokes(strokes: JSONArray): List<PenStroke> = List(strokes.length()) { index ->
+    val stroke = strokes.getJSONObject(index)
+    val points = stroke.getJSONArray("points")
+    PenStroke(List(points.length()) {
+        val point = points.getJSONArray(it)
+        InkPoint(point.getDouble(0).toFloat(), point.getDouble(1).toFloat(),
+            point.getLong(2), point.getDouble(3).toFloat())
+    }, stroke.getDouble("weight").toFloat())
+}
+
+private fun encode(note: Note): String {
+    val pages = JSONArray()
+    note.pages.forEach { page ->
         val strokes = JSONArray()
-        note.ink.forEach { stroke ->
+        page.forEach { stroke ->
             val points = JSONArray()
             stroke.points.forEach {
                 points.put(JSONArray().put(it.x.toDouble()).put(it.y.toDouble())
@@ -53,13 +123,8 @@ internal class NoteStore(context: Context) {
             }
             strokes.put(JSONObject().put("weight", stroke.weight.toDouble()).put("points", points))
         }
-        val data = JSONObject().put("title", note.title).put("transcript", note.transcript)
-            .put("ink", strokes).put("updated", note.updated)
-        preferences.edit().putString(note.id, data.toString()).apply()
+        pages.put(strokes)
     }
-
-    fun delete(id: String) = preferences.edit().remove(id).apply()
+    return JSONObject().put("title", note.title).put("transcript", note.transcript)
+        .put("pages", pages).put("updated", note.updated).toString()
 }
-
-private inline fun <T> JSONArray.map(transform: (Int, JSONArray) -> T): List<T> =
-    List(length()) { transform(it, this) }

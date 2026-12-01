@@ -11,6 +11,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -85,7 +88,9 @@ private fun Notebook(store: NoteStore) {
             }
         } else {
             key(note.id) {
-                NoteEditor(note, content, save = ::save, back = { selected = null }, delete = {
+                NoteEditor(note, content, update = { change ->
+                    notes.find { it.id == note.id }?.let { save(change(it)) }
+                }, back = { selected = null }, delete = {
                     store.delete(note.id)
                     notes.removeAll { it.id == note.id }
                     selected = null
@@ -139,11 +144,10 @@ private fun Library(notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Uni
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NoteEditor(
-    note: Note, modifier: Modifier, save: (Note) -> Unit, back: () -> Unit, delete: () -> Unit
+    note: Note, modifier: Modifier, update: ((Note) -> Note) -> Unit, back: () -> Unit, delete: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val latestNote by rememberUpdatedState(note)
     var client by remember { mutableStateOf<Handwriting?>(null) }
     var transcriptOpen by rememberSaveable { mutableStateOf(false) }
     var penOnly by rememberSaveable { mutableStateOf(false) }
@@ -152,11 +156,14 @@ private fun NoteEditor(
     var replacing by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
+    val pager = rememberPagerState {
+        note.pages.size + 1
+    }
     DisposableEffect(Unit) { onDispose { client?.close() } }
 
     fun recognize() {
-        val strokes = note.ink
-        if (busy || strokes.isEmpty()) return
+        val pages = note.pages
+        if (busy || !note.hasInk) return
         busy = true
         scope.launch {
             var downloading = false
@@ -169,11 +176,13 @@ private fun NoteEditor(
                 }
                 downloading = false
                 status = "Reconhecendo a escrita…"
-                val result = handwriting.recognize(strokes)
-                if (result.isNullOrBlank()) {
+                val result = pages.filter { it.isNotEmpty() }
+                    .mapNotNull { handwriting.recognize(it)?.takeIf(String::isNotBlank) }
+                    .joinToString("\n\n")
+                if (result.isBlank()) {
                     status = "Nenhum texto foi encontrado nos traços."
                 } else {
-                    save(latestNote.copy(transcript = result))
+                    update { it.copy(transcript = result) }
                     transcriptOpen = true
                     status = "Texto reconhecido. Toque no campo para editar."
                 }
@@ -200,7 +209,7 @@ private fun NoteEditor(
         Column(Modifier.weight(1f).verticalScroll(scroll).padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(
-                value = note.title, onValueChange = { save(note.copy(title = it)) },
+                value = note.title, onValueChange = { value -> update { it.copy(title = value) } },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
                 label = { Text("Título") }, shape = RoundedCornerShape(18.dp)
             )
@@ -211,7 +220,7 @@ private fun NoteEditor(
                     label = { Text("Texto") })
             }
             if (transcriptOpen) {
-                OutlinedTextField(value = note.transcript, onValueChange = { save(note.copy(transcript = it)) },
+                OutlinedTextField(value = note.transcript, onValueChange = { value -> update { it.copy(transcript = value) } },
                     modifier = Modifier.fillMaxWidth(), minLines = 6, enabled = !busy,
                     label = { Text("Texto da nota") }, shape = RoundedCornerShape(18.dp))
                 FilledTonalButton(enabled = note.transcript.isNotBlank(), onClick = {
@@ -225,12 +234,48 @@ private fun NoteEditor(
                         label = { Text("Só caneta") })
                     FilterChip(selected = thick, onClick = { thick = !thick },
                         label = { Text("Traço grosso") })
-                    TextButton(enabled = note.ink.isNotEmpty() && !busy,
-                        onClick = { save(note.copy(ink = note.ink.dropLast(1))) }) { Text("Desfazer") }
+                    TextButton(
+                        enabled = note.pages.getOrNull(pager.currentPage)?.isNotEmpty() == true &&
+                            !busy && !pager.isScrollInProgress,
+                        onClick = {
+                            val index = pager.currentPage
+                            update { current ->
+                                val page = current.pages.getOrNull(index).orEmpty()
+                                current.withPage(index, page.dropLast(1))
+                            }
+                        }
+                    ) { Text("Desfazer") }
                 }
-                Paper(note.ink, if (thick) 4.8f else 2.6f, penOnly, onStroke = { stroke ->
-                    if (!busy) save(latestNote.copy(ink = latestNote.ink + stroke))
-                }, modifier = Modifier.fillMaxWidth())
+                HorizontalPager(
+                    state = pager,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(0.86f).clipToBounds(),
+                    pageSpacing = 12.dp,
+                    userScrollEnabled = penOnly && !busy,
+                    beyondViewportPageCount = 1
+                ) { index ->
+                    Paper(
+                        strokes = note.pages.getOrNull(index).orEmpty(),
+                        weight = if (thick) 4.8f else 2.6f,
+                        stylusOnly = penOnly,
+                        modifier = Modifier.fillMaxSize(),
+                        enabled = !busy && !pager.isScrollInProgress && index == pager.settledPage,
+                        onStroke = { stroke ->
+                            update { current ->
+                                current.withPage(index, current.pages.getOrNull(index).orEmpty() + stroke)
+                            }
+                        }
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(enabled = pager.currentPage > 0 && !busy, onClick = {
+                        scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) }
+                    }) { Text("Anterior") }
+                    Text("Página " + (pager.currentPage + 1), style = MaterialTheme.typography.labelLarge)
+                    TextButton(enabled = pager.currentPage + 1 < pager.pageCount && !busy, onClick = {
+                        scope.launch { pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(pager.pageCount - 1)) }
+                    }) { Text("Próxima") }
+                }
             }
         }
         if (status.isNotEmpty()) {
@@ -239,7 +284,7 @@ private fun NoteEditor(
         }
         Button(onClick = {
             if (note.transcript.isBlank()) recognize() else replacing = true
-        }, enabled = note.ink.isNotEmpty() && !busy, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        }, enabled = note.hasInk && !busy, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
             Text(if (busy) "Em andamento…" else "Converter em texto")
         }
     }

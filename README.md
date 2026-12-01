@@ -4,8 +4,9 @@ App Android de anotações manuscritas em Kotlin, Gradle e Jetpack Compose com M
 
 1. Toque em **Nova nota**, dê um título e escreva na folha.
 2. Para uma caneta que o Android identifica como stylus, use **Só caneta** para ignorar toques de dedo na folha. Canetas capacitivas que funcionam como dedo escrevem com esse modo desativado. A pressão depende do que a caneta e o aparelho reportam ao Android.
-3. Toque em **Converter em texto**. A primeira conversão baixa o modelo de português do Brasil do ML Kit. Depois do download, a conversão roda no aparelho e pode ser usada offline.
-4. Na aba **Texto**, revise, edite ou copie a transcrição. A escrita original fica na aba **Escrita**. As notas são salvas no próprio aparelho.
+3. Deslize o dedo sobre a folha para virar a página com **Só caneta** ativo. Os botões **Anterior** e **Próxima** funcionam nos dois modos.
+4. Toque em **Converter em texto**. A primeira conversão baixa o modelo de português do Brasil do ML Kit. Depois do download, a conversão roda no aparelho e pode ser usada offline.
+5. Na aba **Texto**, revise, edite ou copie a transcrição. A escrita original fica na aba **Escrita**. As notas são salvas no próprio aparelho.
 
 A folha tem fundo fosco, linhas suaves e um traço grafite com duas espessuras. A biblioteca usa cartões e contornos inspirados no painel do [COLMI R12 Android](https://github.com/fractalxg/colmi-r12-android/blob/main/app/src/main/java/io/github/fractalxg/colmir12/RingPanel.kt).
 
