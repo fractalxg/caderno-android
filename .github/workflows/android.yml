@@ -1,0 +1,50 @@
+name: Publicar APK Android
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validar a versão
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "APP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v5
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-37.0 build-tools;36.0.0'
+      - name: Compilar e verificar o APK
+        run: |
+          ./gradlew --no-daemon --stacktrace :app:assembleDebug
+          apk="caderno-${APP_VERSION}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+      - name: Publicar no GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk="caderno-${APP_VERSION}.apk"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "A release $GITHUB_REF_NAME já foi publicada."
+          else
+            gh release create "$GITHUB_REF_NAME" "$apk" \
+              --verify-tag --title "Caderno $GITHUB_REF_NAME" --generate-notes
+          fi

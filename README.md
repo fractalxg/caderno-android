@@ -17,3 +17,14 @@ Abra esta pasta no Android Studio com suporte ao Android Gradle Plugin 9.5.2, An
 - macOS e Linux — `sh gradlew :app:assembleDebug`
 
 O APK de depuração fica em `app/build/outputs/apk/debug/app-debug.apk`.
+
+## Publicação
+
+Para lançar uma versão, crie uma tag anotada no commit desejado e publique a tag:
+
+```sh
+git tag -a v1.0.0 -m "Caderno v1.0.0"
+git push origin v1.0.0
+```
+
+O GitHub Actions compila o APK, valida sua assinatura e anexa o arquivo à release dessa tag. O APK usa a assinatura de depuração do runner. Para trocar uma instalação assinada com outra chave, exporte ou preserve suas anotações por conta própria antes de desinstalar: as notas ficam no armazenamento local do app.

@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.fractalxg.caderno"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull() ?: 1
+        versionName = providers.environmentVariable("APP_VERSION").orElse("1.0.0").get()
     }
     buildFeatures { compose = true }
     compileOptions {
