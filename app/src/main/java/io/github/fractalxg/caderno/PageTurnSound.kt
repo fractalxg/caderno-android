@@ -5,7 +5,6 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.SoundPool
 import android.util.Log
-import kotlin.random.Random
 
 internal class PageTurnSound(context: Context) : AutoCloseable {
     enum class Playback { STARTED, LOADING, MUTED, FAILED }
@@ -55,8 +54,8 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
 
         val choices = ready.filter { it != previous }.ifEmpty { ready }
         val sound = choices.random()
-        val pitch = if (forward) 0.99f else 0.94f
-        stream = pool.play(sound, 0.92f, 0.92f, 1, 0, pitch + Random.nextFloat() * 0.10f)
+        val pitch = if (forward) 1f else 0.98f
+        stream = pool.play(sound, 0.92f, 0.92f, 1, 0, pitch)
         if (stream == 0) {
             Log.w("Caderno", "SoundPool não conseguiu reproduzir o som de página")
             return Playback.FAILED

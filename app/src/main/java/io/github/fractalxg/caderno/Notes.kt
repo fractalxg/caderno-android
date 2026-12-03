@@ -18,7 +18,8 @@ internal data class Note(
     val transcript: String = "",
     val pages: List<List<PenStroke>> = listOf(emptyList()),
     val updated: Long = System.currentTimeMillis(),
-    val paperType: PaperType = PaperType.LINED
+    val paperType: PaperType = PaperType.LINED,
+    val paperSpacing: PaperSpacing = PaperSpacing()
 ) {
     val filledPageCount get() = pages.count { it.isNotEmpty() }
     val displayTitle get() = title.ifBlank { "Sem título" }
@@ -55,7 +56,9 @@ internal class NoteStore(context: Context) {
             ?: listOf(readStrokes(note.optJSONArray("ink") ?: JSONArray()))
 
         val paperType = PaperType.entries.find { it.name == note.optString("paperType") } ?: PaperType.LINED
-        Note(id, note.getString("title"), note.getString("transcript"), pages, note.getLong("updated"), paperType)
+        val spacing = PaperSpacing(note.readSpacing("lineSpacing"), note.readSpacing("dotSpacing"))
+        Note(id, note.getString("title"), note.getString("transcript"), pages, note.getLong("updated"),
+            paperType, spacing)
     }.onFailure { Log.e("Caderno", "Falha ao abrir a nota", it) }.getOrNull()
 
     fun save(note: Note) = enqueue(note.id, note)
@@ -132,5 +135,9 @@ private fun encode(note: Note): String {
         pages.put(strokes)
     }
     return JSONObject().put("title", note.title).put("transcript", note.transcript)
-        .put("pages", pages).put("updated", note.updated).put("paperType", note.paperType.name).toString()
+        .put("pages", pages).put("updated", note.updated).put("paperType", note.paperType.name)
+        .put("lineSpacing", note.paperSpacing.lines.toDouble())
+        .put("dotSpacing", note.paperSpacing.dots.toDouble()).toString()
 }
+private fun JSONObject.readSpacing(key: String): Float =
+    optDouble(key, 1.0).toFloat().takeIf { it in paperSpacingRange } ?: 1f

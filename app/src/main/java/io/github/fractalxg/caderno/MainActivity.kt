@@ -137,8 +137,8 @@ private fun Notebook(
         }
     }
     if (creating) {
-        PaperDialog(selected = null, onSelect = { type ->
-            val fresh = Note(paperType = type)
+        PaperDialog(selected = null, onApply = { type, spacing ->
+            val fresh = Note(paperType = type, paperSpacing = spacing)
             save(fresh)
             selected = fresh.id
             creating = false
@@ -346,6 +346,7 @@ private fun NoteEditor(
                 ) { index ->
                     Paper(
                         paperType = note.paperType,
+                        spacing = note.paperSpacing.forType(note.paperType),
                         strokes = note.pages.getOrNull(index).orEmpty(),
                         weight = brushWidth,
                         kind = kind,
@@ -389,8 +390,11 @@ private fun NoteEditor(
     }
 
     if (paperOpen) {
-        PaperDialog(note.paperType, onSelect = { type ->
-            update { if (it.paperType == type) it else it.copy(paperType = type) }
+        PaperDialog(note.paperType, note.paperSpacing, onApply = { type, spacing ->
+            update {
+                if (it.paperType == type && it.paperSpacing == spacing) it
+                else it.copy(paperType = type, paperSpacing = spacing)
+            }
             paperOpen = false
         }, onDismiss = { paperOpen = false })
     }

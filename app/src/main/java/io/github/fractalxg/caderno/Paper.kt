@@ -41,6 +41,7 @@ import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal const val PaperAspectRatio = 0.68f
@@ -51,6 +52,7 @@ internal val InkBlack = Color(0xFF232321)
 @Composable
 internal fun Paper(
     paperType: PaperType,
+    spacing: Float,
     strokes: List<PenStroke>,
     weight: Float,
     kind: BrushKind,
@@ -102,7 +104,7 @@ internal fun Paper(
 
     Canvas(
         modifier.clip(shape).background(paperType.color)
-            .paperGuides(paperType)
+            .paperGuides(paperType, spacing)
             .border(1.dp, Color(0xFFDAD5C7), shape)
             .onSizeChanged {
                 val newWidth = it.width.coerceAtLeast(1)
@@ -363,26 +365,31 @@ private class InkCache(private val brush: InkBrush) {
         return image
     }
 }
-private fun Modifier.paperGuides(type: PaperType): Modifier {
+internal fun Modifier.paperGuides(
+    type: PaperType, spacingFactor: Float, referenceWidth: Dp = Dp.Unspecified
+): Modifier {
     if (type == PaperType.BLANK) return this
     return drawWithCache {
         val guides = GuidePath()
         val width = size.width
-        val color = if (type == PaperType.LINED) Color(0xFFE8E3D7) else Color(0xFFCFC8B9)
+        val guideWidth = if (referenceWidth == Dp.Unspecified) width else referenceWidth.toPx()
+        val color = if (type == PaperType.LINED) Color(0xFFE8E3D7) else Color(0xFFBDB5A4)
 
         if (width > 0f && type == PaperType.LINED) {
-            val spacing = width / 14f
+            val spacing = guideWidth / 14f * spacingFactor
             val margin = 13.dp.toPx().coerceAtMost(width / 2f)
             for (row in 1..(size.height / spacing).toInt()) {
                 val y = row * spacing
                 guides.addRect(Rect(margin, y, width - margin, y + 1.dp.toPx()))
             }
         } else if (width > 0f) {
-            val spacing = width / 21f
+            val spacing = guideWidth / 21f * spacingFactor
             val radius = 0.8.dp.toPx()
+            val columns = ((width / spacing).toInt() - 1).coerceAtLeast(1)
+            val left = (width - (columns - 1) * spacing) / 2f
             for (row in 1..(size.height / spacing).toInt()) {
-                for (column in 1..20) {
-                    val x = column * spacing
+                for (column in 0 until columns) {
+                    val x = left + column * spacing
                     val y = row * spacing
                     guides.addOval(Rect(x - radius, y - radius, x + radius, y + radius))
                 }
