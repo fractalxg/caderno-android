@@ -5,6 +5,8 @@ import android.graphics.BitmapShader
 import android.graphics.Shader
 import android.graphics.Canvas as NativeCanvas
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Path
 import android.view.MotionEvent
 import kotlin.math.abs
@@ -49,6 +51,7 @@ internal fun Paper(
     strokes: List<PenStroke>,
     weight: Float,
     kind: BrushKind,
+    inkColor: Int,
     eraserSelected: Boolean,
     onStroke: (PenStroke) -> Unit,
     onErase: (List<InkPoint>, Float, Float) -> Unit,
@@ -136,7 +139,7 @@ internal fun Paper(
                                 append(event, index, terminal = true)
                                 val points = active.toList()
                                 if (erasing) onErase(points, eraserRadius / width, paperDensity / width)
-                                else onStroke(PenStroke(points, weight, kind))
+                                else onStroke(PenStroke(points, weight, kind, inkColor))
                             }
                             active.clear()
                             pointer = -1
@@ -184,7 +187,7 @@ internal fun Paper(
             drawCircle(InkBlack, eraserRadius, center, style = Stroke(1.dp.toPx()))
         } else {
             image?.let { drawImage(it, dstSize = pixelSize) }
-            drawIntoCanvas { brush.draw(it.nativeCanvas, active, size.width, density, weight, kind) }
+            drawIntoCanvas { brush.draw(it.nativeCanvas, active, size.width, density, weight, kind, inkColor) }
         }
     }
 }
@@ -211,14 +214,23 @@ internal class InkBrush {
         BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
     }
 
+    private var graphiteColor: Int? = null
+    private var graphiteFilter: PorterDuffColorFilter? = null
+
     fun draw(target: NativeCanvas, points: List<InkPoint>, scale: Float, density: Float,
-             weight: Float, kind: BrushKind) {
+             weight: Float, kind: BrushKind, color: Int) {
         if (points.isEmpty()) return
         val baseWidth = weight * density
         val first = sample(points, 0, scale, density)
         val flat = kind == BrushKind.HIGHLIGHTER
-        paint.color = if (flat) android.graphics.Color.rgb(248, 192, 31) else InkBlack.toArgb()
-        paint.shader = if (kind == BrushKind.PENCIL) graphite else null
+        paint.color = color
+        val pencil = kind == BrushKind.PENCIL
+        paint.shader = if (pencil) graphite else null
+        if (pencil && graphiteColor != color) {
+            graphiteColor = color
+            graphiteFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
+        }
+        paint.colorFilter = if (pencil) graphiteFilter else null
         paint.strokeCap = if (flat) Paint.Cap.SQUARE else Paint.Cap.ROUND
         paint.alpha = alpha(kind, first.pressure)
         val radius = kind.diameter(baseWidth, first.pressure) / 2f
@@ -346,7 +358,7 @@ private class InkCache(private val brush: InkBrush) {
             val target = checkNotNull(canvas)
             for (index in (if (appendOnly) previous.size else 0) until strokes.size) {
                 val stroke = strokes[index]
-                brush.draw(target, stroke.points, size.width.toFloat(), density, stroke.weight, stroke.kind)
+                brush.draw(target, stroke.points, size.width.toFloat(), density, stroke.weight, stroke.kind, stroke.color)
             }
             previous = strokes
         }

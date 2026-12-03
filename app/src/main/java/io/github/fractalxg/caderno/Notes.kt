@@ -9,7 +9,7 @@ import java.util.concurrent.Executors
 
 internal data class InkPoint(val x: Float, val y: Float, val time: Long, val pressure: Float)
 internal data class PenStroke(
-    val points: List<InkPoint>, val weight: Float, val kind: BrushKind = BrushKind.PEN
+    val points: List<InkPoint>, val weight: Float, val kind: BrushKind = BrushKind.PEN, val color: Int = kind.defaultColor
 )
 
 internal data class Note(
@@ -20,7 +20,6 @@ internal data class Note(
     val updated: Long = System.currentTimeMillis()
 ) {
     val displayTitle get() = title.ifBlank { "Sem título" }
-    val hasInk get() = pages.any { it.isNotEmpty() }
 
     fun withPage(index: Int, strokes: List<PenStroke>): Note {
         require(index in 0..pages.size)
@@ -106,12 +105,13 @@ internal class NoteStore(context: Context) {
 private fun readStrokes(strokes: JSONArray): List<PenStroke> = List(strokes.length()) { index ->
     val stroke = strokes.getJSONObject(index)
     val points = stroke.getJSONArray("points")
+    val kind = BrushKind.entries.find { it.name == stroke.optString("kind") } ?: BrushKind.PEN
     PenStroke(List(points.length()) {
         val point = points.getJSONArray(it)
         InkPoint(point.getDouble(0).toFloat(), point.getDouble(1).toFloat(),
             point.getLong(2), point.getDouble(3).toFloat())
     }, stroke.getDouble("weight").toFloat(),
-        BrushKind.entries.find { it.name == stroke.optString("kind") } ?: BrushKind.PEN)
+        kind, stroke.optInt("color", kind.defaultColor))
 }
 
 private fun encode(note: Note): String {
@@ -124,7 +124,7 @@ private fun encode(note: Note): String {
                 points.put(JSONArray().put(it.x.toDouble()).put(it.y.toDouble())
                     .put(it.time).put(it.pressure.toDouble()))
             }
-            strokes.put(JSONObject().put("weight", stroke.weight.toDouble()).put("points", points).put("kind", stroke.kind.name))
+            strokes.put(JSONObject().put("weight", stroke.weight.toDouble()).put("points", points).put("kind", stroke.kind.name).put("color", stroke.color))
         }
         pages.put(strokes)
     }

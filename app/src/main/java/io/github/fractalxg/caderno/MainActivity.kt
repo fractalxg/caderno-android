@@ -9,6 +9,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,20 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.DateFormat
 import java.util.Date
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-
-private val page = Color(0xFFF3F0F6)
-private val violet = Color(0xFF564467)
-private val dark = Color(0xFF25212B)
-private val tones = lightColorScheme(
-    primary = violet, onPrimary = Color.White,
-    primaryContainer = Color(0xFFE1D5F0), onPrimaryContainer = Color(0xFF30253C),
-    secondaryContainer = Color(0xFFE7DDF0), onSecondaryContainer = dark,
-    surface = page, onSurface = dark, background = page, onBackground = dark,
-    surfaceContainer = Color(0xFFEDE7F2),
-    outline = Color(0xFF81768A)
-)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,10 +50,29 @@ class MainActivity : ComponentActivity() {
         val bars = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
         val store = NoteStore(applicationContext)
+        val preferences = getSharedPreferences("appearance", MODE_PRIVATE)
         setContent {
-            MaterialTheme(colorScheme = tones) {
-                Surface(Modifier.fillMaxSize(), color = page) {
-                    Notebook(store)
+            var palette by remember {
+                mutableStateOf(AppPalette.entries.find { it.name == preferences.getString("palette", null) }
+                    ?: AppPalette.LAVENDER)
+            }
+            var paletteOpen by rememberSaveable { mutableStateOf(false) }
+            var colors by remember {
+                mutableStateOf(BrushKind.entries.map { preferences.getInt("ink_" + it.name, it.defaultColor) })
+            }
+            val scheme = remember(palette) { palette.colors() }
+            MaterialTheme(colorScheme = scheme) {
+                Surface(Modifier.fillMaxSize(), color = scheme.background) {
+                    Notebook(store, { paletteOpen = true }, colors) { brush, color ->
+                        colors = colors.toMutableList().apply { set(brush.ordinal, color) }
+                        preferences.edit().putInt("ink_" + brush.name, color).apply()
+                    }
+                }
+                if (paletteOpen) {
+                    AppearanceDialog(palette, onSelect = {
+                        palette = it
+                        preferences.edit().putString("palette", it.name).apply()
+                    }, onDismiss = { paletteOpen = false })
                 }
             }
         }
@@ -71,7 +80,9 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Notebook(store: NoteStore) {
+private fun Notebook(
+    store: NoteStore, onAppearance: () -> Unit, colors: List<Int>, onColor: (BrushKind, Int) -> Unit
+) {
     val notes = remember(store) { mutableStateListOf<Note>().apply { addAll(store.load()) } }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val note = notes.find { it.id == selected }
@@ -87,7 +98,7 @@ private fun Notebook(store: NoteStore) {
     Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
         val content = Modifier.widthIn(max = 680.dp).fillMaxWidth()
         if (note == null) {
-            Library(notes.sortedByDescending(Note::updated), content, onOpen = { selected = it.id }) {
+            Library(notes.sortedByDescending(Note::updated), content, onOpen = { selected = it.id }, onAppearance = onAppearance) {
                 val fresh = Note()
                 save(fresh)
                 selected = fresh.id
@@ -99,7 +110,8 @@ private fun Notebook(store: NoteStore) {
                         val changed = change(current)
                         if (changed !== current) save(changed)
                     }
-                }, back = { selected = null }, delete = {
+                }, onAppearance = onAppearance, colors = colors, onColor = onColor,
+                    back = { selected = null }, delete = {
                     store.delete(note.id)
                     notes.removeAll { it.id == note.id }
                     selected = null
@@ -110,7 +122,7 @@ private fun Notebook(store: NoteStore) {
 }
 
 @Composable
-private fun Library(notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Unit, onNew: () -> Unit) {
+private fun Library(notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Unit, onAppearance: () -> Unit, onNew: () -> Unit) {
     LazyColumn(
         modifier.fillMaxHeight(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
@@ -118,13 +130,16 @@ private fun Library(notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Uni
     ) {
         item {
             Surface(
-                color = tones.primaryContainer,
-                contentColor = tones.onPrimaryContainer,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 50.dp, bottomEnd = 24.dp, bottomStart = 14.dp)
             ) {
                 Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Caderno", style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.Black, letterSpacing = (-1.5).sp)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Caderno", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall,
+                            fontWeight = FontWeight.Black, letterSpacing = (-1.5).sp)
+                        PaletteButton(onAppearance)
+                    }
                     Text("Anotações à mão", style = MaterialTheme.typography.bodyLarge)
                     Button(onClick = onNew) { Text("Nova nota") }
                 }
@@ -136,7 +151,7 @@ private fun Library(notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Uni
         items(notes, key = Note::id) { note ->
             val label = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(note.updated))
             Card(onClick = { onOpen(note) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFFCFAFE))) {
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(note.displayTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -152,70 +167,34 @@ private fun Library(notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Uni
 
 @Composable
 private fun NoteEditor(
-    note: Note, modifier: Modifier, update: ((Note) -> Note) -> Unit, back: () -> Unit, delete: () -> Unit
+    note: Note, modifier: Modifier, update: ((Note) -> Note) -> Unit, onAppearance: () -> Unit,
+    colors: List<Int>, onColor: (BrushKind, Int) -> Unit, back: () -> Unit, delete: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var client by remember { mutableStateOf<Handwriting?>(null) }
     var transcriptOpen by rememberSaveable { mutableStateOf(false) }
     var eraseMode by rememberSaveable { mutableStateOf(false) }
     var clearingText by rememberSaveable { mutableStateOf(false) }
     var kind by rememberSaveable { mutableStateOf(BrushKind.PEN) }
     var widths by rememberSaveable { mutableStateOf(BrushKind.entries.map { it.defaultWidth }.toFloatArray()) }
     var thicknessOpen by remember { mutableStateOf(false) }
+    var colorOpen by rememberSaveable { mutableStateOf(false) }
+    val inkColor = colors[kind.ordinal]
     val beforeErasure = remember { mutableStateMapOf<Int, List<PenStroke>>() }
     val brushWidth = widths[kind.ordinal]
     var deleting by rememberSaveable { mutableStateOf(false) }
-    var replacing by rememberSaveable { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     val pager = rememberPagerState {
         note.pages.size + 1
     }
-    DisposableEffect(Unit) { onDispose { client?.close() } }
-
-    fun recognize() {
-        val pages = note.pages
-        if (busy || !note.hasInk) return
-        busy = true
-        scope.launch {
-            var downloading = false
-            try {
-                status = "Preparando reconhecimento…"
-                val handwriting = client ?: Handwriting().also { client = it }
-                handwriting.prepare {
-                    downloading = true
-                    status = "Baixando o modelo de português…"
-                }
-                downloading = false
-                status = "Reconhecendo a escrita…"
-                val result = pages.filter { it.isNotEmpty() }
-                    .mapNotNull { handwriting.recognize(it)?.takeIf(String::isNotBlank) }
-                    .joinToString("\n\n")
-                if (result.isBlank()) {
-                    status = "Nenhum texto foi encontrado nos traços."
-                } else {
-                    update { it.copy(transcript = result) }
-                    transcriptOpen = true
-                    status = "Texto reconhecido. Toque no campo para editar."
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                android.util.Log.w("Caderno", "Reconhecimento indisponível", failure)
-                status = if (downloading) "O download falhou. Verifique a conexão e tente de novo."
-                    else "O reconhecimento falhou. Tente de novo."
-            } finally {
-                busy = false
-            }
-        }
-    }
-
     Column(modifier.fillMaxHeight().padding(horizontal = 8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = back) { Text("‹  Notas") }
-            TextButton(onClick = { deleting = true }, enabled = !busy) { Text("Excluir") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PaletteButton(onAppearance)
+                TextButton(onClick = { deleting = true }) { Text("Excluir") }
+            }
         }
         val scroll = rememberScrollState()
         LaunchedEffect(transcriptOpen) { scroll.scrollTo(0) }
@@ -234,7 +213,7 @@ private fun NoteEditor(
             }
             if (transcriptOpen) {
                 OutlinedTextField(value = note.transcript, onValueChange = { value -> update { it.copy(transcript = value) } },
-                    modifier = Modifier.fillMaxWidth(), minLines = 6, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(), minLines = 6,
                     label = { Text("Texto da nota") }, shape = RoundedCornerShape(18.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -244,7 +223,7 @@ private fun NoteEditor(
                         status = "Texto copiado."
                     }) { Text("Copiar texto") }
                     IconButton(
-                        enabled = note.transcript.isNotEmpty() && !busy,
+                        enabled = note.transcript.isNotEmpty(),
                         onClick = { clearingText = true }
                     ) {
                         Icon(painterResource(R.drawable.ic_eraser), contentDescription = "Limpar texto")
@@ -260,19 +239,19 @@ private fun NoteEditor(
                         FilledTonalIconToggleButton(
                             checked = !eraseMode && kind == option,
                             onCheckedChange = { kind = option; eraseMode = false },
-                            enabled = !busy
+                            colors = toolColors()
                         ) {
                             Icon(painterResource(option.icon), contentDescription = option.title)
                         }
                     }
                     Box {
-                        IconButton(enabled = !busy, onClick = { thicknessOpen = true }) {
+                        IconButton(onClick = { thicknessOpen = true }) {
                             Icon(painterResource(R.drawable.ic_tip_width), contentDescription = "Espessura da ponta")
                         }
                         DropdownMenu(expanded = thicknessOpen, onDismissRequest = { thicknessOpen = false }) {
                             Column(Modifier.width(240.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
                                 Text("Espessura · " + kind.title, style = MaterialTheme.typography.titleSmall)
-                                BrushPreview(kind, brushWidth)
+                                BrushPreview(kind, brushWidth, inkColor)
                                 Slider(
                                     value = brushWidth,
                                     onValueChange = { value ->
@@ -289,12 +268,12 @@ private fun NoteEditor(
                     FilledTonalIconToggleButton(
                         checked = eraseMode,
                         onCheckedChange = { eraseMode = it },
-                        enabled = !busy
+                        colors = toolColors()
                     ) {
                         Icon(painterResource(R.drawable.ic_eraser), contentDescription = "Borracha")
                     }
                     IconButton(
-                        enabled = !busy && !pager.isScrollInProgress &&
+                        enabled = !pager.isScrollInProgress &&
                             (pager.currentPage in beforeErasure ||
                                 note.pages.getOrNull(pager.currentPage)?.isNotEmpty() == true),
                         onClick = {
@@ -309,20 +288,21 @@ private fun NoteEditor(
                         Icon(painterResource(R.drawable.ic_undo), contentDescription = "Desfazer")
                     }
                 }
+                ActiveTool(kind, eraseMode, inkColor) { colorOpen = true }
                 HorizontalPager(
                     state = pager,
                     modifier = Modifier.fillMaxWidth().aspectRatio(PaperAspectRatio).clipToBounds(),
                     pageSpacing = 12.dp,
-                    userScrollEnabled = !busy,
                     beyondViewportPageCount = 1
                 ) { index ->
                     Paper(
                         strokes = note.pages.getOrNull(index).orEmpty(),
                         weight = brushWidth,
                         kind = kind,
+                        inkColor = inkColor,
                         eraserSelected = eraseMode,
                         modifier = Modifier.fillMaxSize(),
-                        enabled = !busy && !pager.isScrollInProgress && index == pager.settledPage,
+                        enabled = !pager.isScrollInProgress && index == pager.settledPage,
                         onStroke = { stroke ->
                             beforeErasure.remove(index)
                             update { current ->
@@ -341,11 +321,11 @@ private fun NoteEditor(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(enabled = pager.currentPage > 0 && !busy, onClick = {
+                    TextButton(enabled = pager.currentPage > 0, onClick = {
                         scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) }
                     }) { Text("Anterior") }
                     Text("Página " + (pager.currentPage + 1), style = MaterialTheme.typography.labelLarge)
-                    TextButton(enabled = pager.currentPage + 1 < pager.pageCount && !busy, onClick = {
+                    TextButton(enabled = pager.currentPage + 1 < pager.pageCount, onClick = {
                         scope.launch { pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(pager.pageCount - 1)) }
                     }) { Text("Próxima") }
                 }
@@ -355,11 +335,7 @@ private fun NoteEditor(
             Text(status, Modifier.padding(vertical = 5.dp).semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodySmall)
         }
-        Button(onClick = {
-            if (note.transcript.isBlank()) recognize() else replacing = true
-        }, enabled = note.hasInk && !busy, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-            Text(if (busy) "Em andamento…" else "Converter em texto")
-        }
+
     }
 
     if (deleting) {
@@ -383,13 +359,15 @@ private fun NoteEditor(
             dismissButton = { TextButton(onClick = { clearingText = false }) { Text("Cancelar") } }
         )
     }
-    if (replacing) {
-        AlertDialog(onDismissRequest = { replacing = false }, title = { Text("Substituir o texto?") },
-            text = { Text("A conversão usará todos os traços da nota e substituirá o texto atual.") },
-            confirmButton = { TextButton(onClick = { replacing = false; recognize() }) { Text("Converter") } },
-            dismissButton = { TextButton(onClick = { replacing = false }) { Text("Cancelar") } })
+
+    if (colorOpen && !eraseMode) {
+        InkColorDialog(kind, inkColor, onApply = {
+            onColor(kind, it)
+            colorOpen = false
+        }, onDismiss = { colorOpen = false })
     }
 }
+
 private val BrushKind.icon: Int get() = when (this) {
     BrushKind.PENCIL -> R.drawable.ic_pencil
     BrushKind.PEN -> R.drawable.ic_pen
@@ -397,7 +375,7 @@ private val BrushKind.icon: Int get() = when (this) {
 }
 
 @Composable
-private fun BrushPreview(kind: BrushKind, width: Float) {
+private fun BrushPreview(kind: BrushKind, width: Float, inkColor: Int) {
     val brush = remember { InkBrush() }
     val paper = Color(0xFFFAF8EF)
     Surface(shape = RoundedCornerShape(12.dp), color = paper, modifier = Modifier.padding(top = 8.dp)) {
@@ -414,9 +392,50 @@ private fun BrushPreview(kind: BrushKind, width: Float) {
                 InkPoint(0.83f, y - 0.018f, 45, 0.65f)
             )
             drawIntoCanvas {
-                brush.draw(it.nativeCanvas, listOf(tip), scale, density, width, kind)
-                brush.draw(it.nativeCanvas, sample, scale, density, width, kind)
+                brush.draw(it.nativeCanvas, listOf(tip), scale, density, width, kind, inkColor)
+                brush.draw(it.nativeCanvas, sample, scale, density, width, kind, inkColor)
             }
         }
     }
 }
+@Composable
+private fun ActiveTool(kind: BrushKind, erasing: Boolean, inkColor: Int, onPickColor: () -> Unit) {
+    val name = if (erasing) "Borracha" else kind.title
+    val detail = if (erasing) "Apaga o trecho tocado" else when (kind) {
+        BrushKind.PENCIL -> "Grafite com textura"
+        BrushKind.PEN -> "Tinta sólida sensível à pressão"
+        BrushKind.HIGHLIGHTER -> "Ponta chata e tinta translúcida"
+    }
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 6.dp, end = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(painterResource(if (erasing) R.drawable.ic_eraser else kind.icon), contentDescription = null)
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.titleSmall)
+                Text(detail, style = MaterialTheme.typography.bodySmall)
+            }
+            if (!erasing) {
+                OutlinedButton(onClick = onPickColor, contentPadding = PaddingValues(horizontal = 11.dp)) {
+                    Box(Modifier.size(16.dp).background(Color(inkColor), CircleShape)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Cor")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaletteButton(onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(painterResource(R.drawable.ic_palette), contentDescription = "Paletas de aparência")
+    }
+}
+
+@Composable
+private fun toolColors() = IconButtonDefaults.filledTonalIconToggleButtonColors(
+    checkedContainerColor = MaterialTheme.colorScheme.primary,
+    checkedContentColor = MaterialTheme.colorScheme.onPrimary
+)
