@@ -66,7 +66,7 @@ internal enum class AppPalette(val title: String, val accent: Color, val tint: C
 internal fun AppearanceDialog(
     selected: AppPalette, onSelect: (AppPalette) -> Unit, soundEnabled: Boolean,
     onSoundChange: (Boolean) -> Unit, onTestSound: () -> PageTurnSound.Playback,
-    onDismiss: () -> Unit
+    eraserSoundEnabled: Boolean, onEraserSoundChange: (Boolean) -> Unit, onDismiss: () -> Unit
 ) {
     var soundMessage by remember { mutableStateOf("") }
     AlertDialog(
@@ -92,6 +92,10 @@ internal fun AppearanceDialog(
                 if (soundMessage.isNotEmpty()) {
                     Text(soundMessage, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.bodySmall)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Som da borracha", Modifier.weight(1f))
+                    Switch(checked = eraserSoundEnabled, onCheckedChange = onEraserSoundChange)
                 }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Column(Modifier.selectableGroup()) {

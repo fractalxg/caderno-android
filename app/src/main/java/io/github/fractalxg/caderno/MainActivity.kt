@@ -63,7 +63,14 @@ class MainActivity : ComponentActivity() {
             var paletteOpen by rememberSaveable { mutableStateOf(false) }
             var pageSoundEnabled by remember { mutableStateOf(preferences.getBoolean("page_sound", true)) }
             val pageSound = remember { PageTurnSound(applicationContext) }
-            DisposableEffect(pageSound) { onDispose { pageSound.close() } }
+            val eraserSound = remember { EraserMotionSound(applicationContext) }
+            var eraserSoundEnabled by remember { mutableStateOf(preferences.getBoolean("eraser_sound", true)) }
+            DisposableEffect(pageSound, eraserSound) {
+                onDispose {
+                    pageSound.close()
+                    eraserSound.close()
+                }
+            }
             SideEffect {
                 val barsController = WindowCompat.getInsetsController(window, window.decorView)
                 barsController.isAppearanceLightStatusBars = !palette.isDark
@@ -76,7 +83,8 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = scheme) {
                 Surface(Modifier.fillMaxSize(), color = scheme.background) {
                     Notebook(store, { paletteOpen = true }, colors,
-                        if (pageSoundEnabled) pageSound else null) { brush, color ->
+                        if (pageSoundEnabled) pageSound else null,
+                        if (eraserSoundEnabled) eraserSound else null) { brush, color ->
                         colors = colors.toMutableList().apply { set(brush.ordinal, color) }
                         preferences.edit().putInt("ink_" + brush.name, color).apply()
                     }
@@ -89,7 +97,12 @@ class MainActivity : ComponentActivity() {
                         pageSoundEnabled = it
                         if (!it) pageSound.stop()
                         preferences.edit().putBoolean("page_sound", it).apply()
-                    }, onTestSound = { pageSound.play(forward = true) }, onDismiss = { paletteOpen = false })
+                    }, onTestSound = { pageSound.play(forward = true) }, eraserSoundEnabled = eraserSoundEnabled,
+                    onEraserSoundChange = {
+                        eraserSoundEnabled = it
+                        if (!it) eraserSound.stop()
+                        preferences.edit().putBoolean("eraser_sound", it).apply()
+                    }, onDismiss = { paletteOpen = false })
                 }
             }
         }
@@ -99,7 +112,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Notebook(
     store: NoteStore, onAppearance: () -> Unit, colors: List<Int>, pageSound: PageTurnSound?,
-    onColor: (BrushKind, Int) -> Unit
+    eraserSound: EraserMotionSound?, onColor: (BrushKind, Int) -> Unit
 ) {
     val notes = remember(store) { mutableStateListOf<Note>().apply { addAll(store.load()) } }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
@@ -127,7 +140,7 @@ private fun Notebook(
                         val changed = change(current)
                         if (changed !== current) save(changed)
                     }
-                }, onAppearance = onAppearance, colors = colors, onColor = onColor, pageSound = pageSound,
+                }, onAppearance = onAppearance, colors = colors, onColor = onColor, pageSound = pageSound, eraserSound = eraserSound,
                     back = { selected = null }, delete = {
                     store.delete(note.id)
                     notes.removeAll { it.id == note.id }
@@ -204,7 +217,7 @@ private fun Library(notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Uni
 @Composable
 private fun NoteEditor(
     note: Note, modifier: Modifier, update: ((Note) -> Note) -> Unit, onAppearance: () -> Unit,
-    colors: List<Int>, onColor: (BrushKind, Int) -> Unit, pageSound: PageTurnSound?,
+    colors: List<Int>, onColor: (BrushKind, Int) -> Unit, pageSound: PageTurnSound?, eraserSound: EraserMotionSound?,
     back: () -> Unit, delete: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -223,6 +236,7 @@ private fun NoteEditor(
     var paperOpen by rememberSaveable { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     val pager = rememberPagerState { note.pages.size + 1 }
+    DisposableEffect(eraserSound) { onDispose { eraserSound?.stop() } }
     LaunchedEffect(pager, pageSound) {
         if (pageSound == null) return@LaunchedEffect
         var previous = pager.settledPage
@@ -362,12 +376,14 @@ private fun NoteEditor(
                         },
                         onErase = { points, radius, dpInPaper ->
                             val page = note.pages.getOrNull(index).orEmpty()
-                            val remaining = eraseStrokes(page, points, radius, dpInPaper)
+                            val remaining = rubStrokes(page, points, radius, dpInPaper)
                             if (remaining !== page) {
                                 beforeErasure[index] = page
                                 update { it.withPage(index, remaining) }
                             }
-                        }
+                        },
+                        onRubMotion = { dx, dy, time -> eraserSound?.motion(dx, dy, time) },
+                        onRubEnd = { eraserSound?.stop() }
                     )
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -461,7 +477,7 @@ private fun BrushPreview(kind: BrushKind, width: Float, inkColor: Int) {
 @Composable
 private fun ActiveTool(kind: BrushKind, erasing: Boolean, inkColor: Int, onPickColor: () -> Unit) {
     val name = if (erasing) "Borracha" else kind.title
-    val detail = if (erasing) "Apaga o trecho tocado" else when (kind) {
+    val detail = if (erasing) "Esfregue para apagar aos poucos" else when (kind) {
         BrushKind.PENCIL -> "Grafite com textura"
         BrushKind.PEN -> "Tinta sólida sensível à pressão"
         BrushKind.HIGHLIGHTER -> "Ponta chata e tinta translúcida"

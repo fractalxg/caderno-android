@@ -1,131 +1,117 @@
 package io.github.fractalxg.caderno
 
 import androidx.compose.ui.geometry.Offset
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-internal fun eraseStrokes(
-    strokes: List<PenStroke>,
-    gesture: List<InkPoint>,
-    radius: Float,
-    dpInPaper: Float = 0f
-): List<PenStroke> {
-    if (strokes.isEmpty() || gesture.isEmpty()) return strokes
-    val path = List(maxOf(1, gesture.lastIndex)) { index ->
-        Sweep(gesture[index].position(), gesture[minOf(index + 1, gesture.lastIndex)].position())
+internal const val RubStrength = 0.29f
+internal const val RubStepDp = 3.5f
+internal const val RubRadiusDp = 12f
+
+internal class EraserGesture {
+    val stamps = mutableListOf<Offset>()
+    private var previous: Offset? = null
+    private var distance = 0f
+
+    fun add(point: Offset, step: Float): Boolean {
+        val from = previous
+        previous = point
+        if (from == null || step <= 0f) return false
+        val delta = point - from
+        val length = delta.getDistance()
+        if (length == 0f) return false
+
+        val originalSize = stamps.size
+        var next = step - distance
+        while (next <= length) {
+            stamps.add(from + delta * (next / length))
+            next += step
+        }
+        distance = step - (next - length)
+        return stamps.size != originalSize
     }
+
+    fun clear() {
+        stamps.clear()
+        previous = null
+        distance = 0f
+    }
+}
+
+internal fun rubStrokes(
+    strokes: List<PenStroke>, stamps: List<Offset>, radius: Float, dpInPaper: Float
+): List<PenStroke> {
+    if (stamps.isEmpty() || strokes.isEmpty()) return strokes
+    val minX = stamps.minOf { it.x } - radius
+    val maxX = stamps.maxOf { it.x } + radius
+    val minY = stamps.minOf { it.y } - radius
+    val maxY = stamps.maxOf { it.y } + radius
     val result = strokes.flatMap { stroke ->
-        val margin = stroke.kind.diameter(stroke.weight, 1f) * dpInPaper / 2f
-        splitStroke(stroke, path, radius + margin)
+        val points = stroke.points
+        if (points.isEmpty() || points.minOf { it.x } > maxX || points.maxOf { it.x } < minX ||
+            points.minOf { it.y } > maxY || points.maxOf { it.y } < minY
+        ) listOf(stroke)
+        else rubStroke(stroke, stamps, radius, dpInPaper)
     }
     return if (result.size == strokes.size && result.indices.all { result[it] === strokes[it] }) strokes else result
 }
 
-private fun splitStroke(stroke: PenStroke, path: List<Sweep>, radius: Float): List<PenStroke> {
-    val points = stroke.points
-    if (points.isEmpty()) return listOf(stroke)
-    if (points.size == 1) {
-        val dot = points.first().position()
-        return if (path.any { it.ranges(dot, dot, radius).isNotEmpty() }) emptyList() else listOf(stroke)
+private fun rubStroke(stroke: PenStroke, stamps: List<Offset>, radius: Float, dp: Float): List<PenStroke> {
+    fun remaining(point: InkPoint): Float {
+        var opacity = stroke.opacity
+        val position = Offset(point.x, point.y)
+        for (stamp in stamps) {
+            val distanceSquared = (stamp - position).getDistanceSquared()
+            if (distanceSquared < radius * radius) {
+                opacity *= 1f - RubStrength * (1f - sqrt(distanceSquared) / radius)
+            }
+        }
+        if (opacity < 0.13f) return 0f
+        return (opacity * 16f).roundToInt() / 16f
     }
 
-    val fragments = mutableListOf<PenStroke>()
-    var current = mutableListOf(points.first())
+    val points = stroke.points
+    if (points.size == 1) {
+        val opacity = remaining(points.first())
+        return when (opacity) {
+            stroke.opacity -> listOf(stroke)
+            0f -> emptyList()
+            else -> listOf(stroke.copy(opacity = opacity))
+        }
+    }
+
+    val pieces = mutableListOf<PenStroke>()
+    var opacity = stroke.opacity
     var changed = false
+    var run = mutableListOf(points.first())
+    fun finish() {
+        if (opacity > 0f && run.size > 1) pieces.add(stroke.copy(points = run, opacity = opacity))
+    }
+
+    val spacing = maxOf(dp * 2.5f, radius / 8f)
     for (index in 1 until points.size) {
         val start = points[index - 1]
         val end = points[index]
-        val erased = path.flatMap { it.ranges(start.position(), end.position(), radius) }
-            .sortedBy { it.start }
-        if (erased.isEmpty()) {
-            current.add(end)
-            continue
-        }
-        changed = true
-        var cursor = 0f
-        for (gap in erased) {
-            if (gap.endInclusive <= cursor && gap.start < cursor) continue
-            if (gap.start > cursor) {
-                if (current.isEmpty()) current.add(start.interpolate(end, cursor))
-                current.add(start.interpolate(end, gap.start))
-            } else if (cursor == 0f) {
-                // A gap starting at the sample also removes that sample.
-                if (current.size == 1) current.clear()
+        val delta = Offset(end.x - start.x, end.y - start.y)
+        val count = ceil(delta.getDistance() / spacing).toInt().coerceIn(1, 1000)
+        for (part in 0 until count) {
+            val midpoint = start.interpolate(end, (part + 0.5f) / count)
+            val remaining = remaining(midpoint)
+            if (remaining != stroke.opacity) changed = true
+            if (remaining != opacity) {
+                val boundary = start.interpolate(end, part.toFloat() / count)
+                if (run.last() != boundary) run.add(boundary)
+                finish()
+                run = mutableListOf(boundary)
+                opacity = remaining
             }
-            if (current.isNotEmpty()) {
-                fragments.add(stroke.copy(points = current))
-                current = mutableListOf()
-            }
-            cursor = maxOf(cursor, gap.endInclusive)
-        }
-        if (cursor < 1f) {
-            current.add(start.interpolate(end, cursor))
-            current.add(end)
+            if (part == count - 1) run.add(end)
         }
     }
-    if (!changed) return listOf(stroke)
-    if (current.isNotEmpty()) fragments.add(stroke.copy(points = current))
-    return fragments
+    finish()
+    return if (changed) pieces else listOf(stroke)
 }
-
-private class Sweep(private val a: Offset, private val b: Offset) {
-    fun ranges(from: Offset, to: Offset, radius: Float): List<ClosedFloatingPointRange<Float>> {
-        if (maxOf(from.x, to.x) < minOf(a.x, b.x) - radius ||
-            minOf(from.x, to.x) > maxOf(a.x, b.x) + radius ||
-            maxOf(from.y, to.y) < minOf(a.y, b.y) - radius ||
-            minOf(from.y, to.y) > maxOf(a.y, b.y) + radius
-        ) return emptyList()
-
-        val direction = to - from
-        val axis = b - a
-        val length = axis.getDistance()
-        if (length == 0f) return listOfNotNull(circle(from - a, direction, radius))
-
-        // A swept circular eraser consists of two end circles and the strip between them.
-        val along = axis / length
-        val across = Offset(-along.y, along.x)
-        val relative = from - a
-        val strip = intersect(
-            band(relative.dot(along), direction.dot(along), 0f, length),
-            band(relative.dot(across), direction.dot(across), -radius, radius)
-        )
-        return listOfNotNull(circle(relative, direction, radius), strip, circle(from - b, direction, radius))
-    }
-}
-
-private val segmentRange = 0f..1f
-
-private fun band(
-    origin: Float, direction: Float, low: Float, high: Float
-): ClosedFloatingPointRange<Float>? {
-    if (direction == 0f) return segmentRange.takeIf { origin in low..high }
-    val a = (low - origin) / direction
-    val b = (high - origin) / direction
-    return intersect(segmentRange, minOf(a, b)..maxOf(a, b))
-}
-
-private fun circle(
-    origin: Offset, direction: Offset, radius: Float
-): ClosedFloatingPointRange<Float>? {
-    val a = direction.getDistanceSquared()
-    val c = origin.getDistanceSquared() - radius * radius
-    if (a == 0f) return segmentRange.takeIf { c <= 0f }
-    val b = origin.dot(direction)
-    val delta = b * b - a * c
-    if (delta < 0f) return null
-    val root = sqrt(delta)
-    return intersect(segmentRange, ((-b - root) / a)..((-b + root) / a))
-}
-
-private fun intersect(
-    a: ClosedFloatingPointRange<Float>?, b: ClosedFloatingPointRange<Float>?
-): ClosedFloatingPointRange<Float>? {
-    if (a == null || b == null) return null
-    return (maxOf(a.start, b.start)..minOf(a.endInclusive, b.endInclusive)).takeUnless { it.isEmpty() }
-}
-
-private fun Offset.dot(other: Offset) = x * other.x + y * other.y
-
-private fun InkPoint.position() = Offset(x, y)
 
 private fun InkPoint.interpolate(other: InkPoint, fraction: Float) = InkPoint(
     x + (other.x - x) * fraction,

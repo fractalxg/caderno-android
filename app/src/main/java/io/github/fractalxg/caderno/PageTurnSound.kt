@@ -35,7 +35,7 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
                 if (loading.isEmpty()) queuedDirection = null
             }
         }
-        for (resource in intArrayOf(R.raw.paper_turn_1, R.raw.paper_turn_2, R.raw.paper_turn_3, R.raw.paper_turn_4)) {
+        for (resource in intArrayOf(R.raw.paper_turn_1, R.raw.paper_turn_2, R.raw.paper_turn_3)) {
             val id = pool.load(context, resource, 1)
             if (id != 0) loading.add(id)
         }

@@ -1,61 +1,53 @@
 package io.github.fractalxg.caderno
 
+import androidx.compose.ui.geometry.Offset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EraserTest {
     @Test
-    fun fastSwipeSplitsStrokeAtCrossing() {
-        val crossing = stroke(point(0.1f, 0.5f), point(0.9f, 0.5f)).copy(kind = BrushKind.PENCIL)
-        val untouched = stroke(point(0.1f, 0.2f), point(0.2f, 0.2f))
-
-        val remaining = eraseStrokes(
-            listOf(crossing, untouched),
-            listOf(point(0.5f, 0.1f), point(0.5f, 0.9f)),
-            0.02f
-        )
-
-        assertEquals(3, remaining.size)
-        assertEquals(0.48f, remaining[0].points.last().x, 0.001f)
-        assertEquals(0.52f, remaining[1].points.first().x, 0.001f)
-        assertEquals(BrushKind.PENCIL, remaining[1].kind)
-        assertSame(untouched, remaining[2])
+    fun tappingWithoutMotionDoesNotErase() {
+        val gesture = EraserGesture()
+        gesture.add(Offset(0.5f, 0.5f), 0.01f)
+        gesture.add(Offset(0.5f, 0.5f), 0.01f)
+        val page = listOf(stroke(0.5f))
+        assertTrue(gesture.stamps.isEmpty())
+        assertSame(page, rubStrokes(page, gesture.stamps, 0.08f, 0.005f))
     }
 
     @Test
-    fun tapErasesDotWithinRadius() {
-        val dot = stroke(point(0.51f, 0.5f))
-        assertEquals(emptyList<PenStroke>(), eraseStrokes(listOf(dot), listOf(point(0.5f, 0.5f)), 0.02f))
+    fun firstRubFadesButRepeatedRubsRemoveInk() {
+        val position = Offset(0.5f, 0.5f)
+        val page = listOf(stroke(0.5f))
+        val faded = rubStrokes(page, listOf(position), 0.08f, 0.005f)
+        assertTrue(faded.single().opacity in 0.1f..0.9f)
+        val removed = rubStrokes(faded, List(12) { position }, 0.08f, 0.005f)
+        assertTrue(removed.isEmpty())
     }
 
     @Test
-    fun tapNearMiddleRemovesOnlySmallPart() {
-        val line = stroke(point(0.1f, 0.5f), point(0.9f, 0.5f))
-        val parts = eraseStrokes(listOf(line), listOf(point(0.5f, 0.51f)), 0.02f)
-        assertEquals(2, parts.size)
-        assertEquals(0.1f, parts.first().points.first().x, 0f)
-        assertEquals(0.4827f, parts.first().points.last().x, 0.001f)
-        assertEquals(0.5173f, parts.last().points.first().x, 0.001f)
-        assertEquals(0.9f, parts.last().points.last().x, 0f)
+    fun localFrictionPreservesBothEndsAndBrushProperties() {
+        val line = PenStroke(listOf(point(0.1f), point(0.9f)), 3f, BrushKind.PENCIL, 0xFF234567.toInt())
+        val page = listOf(line, stroke(0.9f))
+        val result = rubStrokes(page, List(12) { Offset(0.5f, 0.5f) }, 0.07f, 0.004f)
+        assertEquals(0.1f, result.first().points.first().x, 0f)
+        assertEquals(0.9f, result[result.lastIndex - 1].points.last().x, 0f)
+        assertTrue(result.any { it.opacity in 0.1f..0.9f })
+        assertEquals(line.color, result.first().color)
+        assertEquals(line.kind, result.first().kind)
+        assertSame(page.last(), result.last())
     }
 
     @Test
-    fun gapOverSeveralSamplesKeepsBothSides() {
-        val line = stroke(point(0.1f, 0.5f), point(0.45f, 0.5f), point(0.55f, 0.5f), point(0.9f, 0.5f))
-        val parts = eraseStrokes(listOf(line), listOf(point(0.5f, 0.5f)), 0.1f)
-        assertEquals(2, parts.size)
-        assertEquals(0.4f, parts.first().points.last().x, 0.001f)
-        assertEquals(0.6f, parts.last().points.first().x, 0.001f)
+    fun stampsAreSpacedByDistanceAcrossInputEvents() {
+        val gesture = EraserGesture()
+        for (index in 0..12) gesture.add(Offset(index * 0.025f, 0f), 0.1f)
+        assertEquals(3, gesture.stamps.size)
+        assertEquals(0.2f, gesture.stamps[1].x, 0.0001f)
     }
 
-    @Test
-    fun missPreservesOriginalPage() {
-        val page = listOf(stroke(point(0.2f, 0.2f), point(0.8f, 0.8f)))
-        assertSame(page, eraseStrokes(page, listOf(point(0.3f, 0.7f)), 0.02f))
-    }
-
-    private fun point(x: Float, y: Float) = InkPoint(x, y, 0, 0.5f)
-
-    private fun stroke(vararg points: InkPoint) = PenStroke(points.toList(), 2.6f)
+    private fun point(x: Float) = InkPoint(x, 0.5f, 0, 0.5f)
+    private fun stroke(x: Float) = PenStroke(listOf(point(x)), 2.6f)
 }

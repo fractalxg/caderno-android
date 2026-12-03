@@ -2,6 +2,9 @@ package io.github.fractalxg.caderno
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BlurMaskFilter
+import android.graphics.PorterDuffXfermode
+import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.Canvas as NativeCanvas
 import android.graphics.Paint
@@ -31,9 +34,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.graphics.ClipOp
-import androidx.compose.ui.graphics.asComposePath
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.input.pointer.RequestDisallowInterceptTouchEvent
@@ -59,7 +59,9 @@ internal fun Paper(
     inkColor: Int,
     eraserSelected: Boolean,
     onStroke: (PenStroke) -> Unit,
-    onErase: (List<InkPoint>, Float, Float) -> Unit,
+    onErase: (List<Offset>, Float, Float) -> Unit,
+    onRubMotion: (Float, Float, Long) -> Unit,
+    onRubEnd: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
@@ -70,16 +72,20 @@ internal fun Paper(
     var width by remember { mutableIntStateOf(1) }
     val minimumDistance = with(LocalDensity.current) { 0.5.dp.toPx() }
     val paperDensity = LocalDensity.current.density
-    val eraserRadius = with(LocalDensity.current) { 12.dp.toPx() }
+    val eraserRadius = with(LocalDensity.current) { RubRadiusDp.dp.toPx() }
+    val rub = remember { EraserGesture() }
+    val rubStep = RubStepDp * paperDensity / width
+    var rubVersion by remember { mutableIntStateOf(0) }
     val brush = remember { InkBrush() }
     val cache = remember { InkCache(brush) }
-    val eraserPath = remember { Path() }
-    val eraserOutline = remember { Path() }
-    val eraserPaint = remember { Paint().apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    } }
+    val rubPaint = remember(eraserRadius) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(0f, 0f, eraserRadius,
+                android.graphics.Color.argb((RubStrength * 255).roundToInt(), 0, 0, 0),
+                android.graphics.Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+        }
+    }
     val disallow = remember { RequestDisallowInterceptTouchEvent() }
 
     fun append(event: MotionEvent, index: Int, history: Int? = null, terminal: Boolean = false) {
@@ -99,7 +105,15 @@ internal fun Paper(
             val dy = y - previous.y * width
             if (dx * dx + dy * dy < minimumDistance * minimumDistance) return
         }
-        active.add(InkPoint(x / width, y / width, time, nextPressure))
+        val point = InkPoint(x / width, y / width, time, nextPressure)
+        active.add(point)
+        if (erasing && rub.add(Offset(point.x, point.y), rubStep)) {
+            rubVersion++
+            if (previous != null && !terminal) {
+                onRubMotion((point.x - previous.x) * width / paperDensity,
+                    (point.y - previous.y) * width / paperDensity, time - previous.time)
+            }
+        }
     }
 
     Canvas(
@@ -110,6 +124,8 @@ internal fun Paper(
                 val newWidth = it.width.coerceAtLeast(1)
                 if (width != newWidth) {
                     active.clear()
+                    rub.clear()
+                    if (erasing) onRubEnd()
                     pointer = -1
                     width = newWidth
                 }
@@ -124,6 +140,7 @@ internal fun Paper(
                     MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                         if (pointer == -1 && event.isPen(index)) {
                             active.clear()
+                            rub.clear()
                             erasing = eraserSelected || event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
                             pointer = event.getPointerId(index)
                             append(event, index)
@@ -144,10 +161,13 @@ internal fun Paper(
                             if (enabled && event.flags and MotionEvent.FLAG_CANCELED == 0) {
                                 append(event, index, terminal = true)
                                 val points = active.toList()
-                                if (erasing) onErase(points, eraserRadius / width, paperDensity / width)
-                                else onStroke(PenStroke(points, weight, kind, inkColor))
+                                if (erasing) {
+                                    if (rub.stamps.isNotEmpty()) onErase(rub.stamps.toList(), eraserRadius / width, paperDensity / width)
+                                } else onStroke(PenStroke(points, weight, kind, inkColor))
                             }
                             active.clear()
+                            rub.clear()
+                            if (erasing) onRubEnd()
                             pointer = -1
                             disallow(false)
                         }
@@ -155,6 +175,8 @@ internal fun Paper(
                     }
                     MotionEvent.ACTION_CANCEL -> {
                         active.clear()
+                        rub.clear()
+                        if (erasing) onRubEnd()
                         pointer = -1
                         disallow(false)
                         true
@@ -167,22 +189,22 @@ internal fun Paper(
         val image = cache.update(strokes, pixelSize, density)
         val eraserPoint = if (erasing) active.lastOrNull() else null
         if (eraserPoint != null) {
-            eraserPath.rewind()
-            eraserOutline.rewind()
-            val first = active.first()
-            eraserPath.moveTo(first.x * size.width, first.y * size.width)
-            for (index in 1 until active.size) {
-                val point = active[index]
-                eraserPath.lineTo(point.x * size.width, point.y * size.width)
-            }
-            eraserPaint.strokeWidth = eraserRadius * 2f
-            eraserPaint.getFillPath(eraserPath, eraserOutline)
             val center = Offset(eraserPoint.x * size.width, eraserPoint.y * size.width)
-            eraserOutline.addCircle(center.x, center.y, eraserRadius, Path.Direction.CW)
-            if (image != null) {
-                clipPath(eraserOutline.asComposePath(), ClipOp.Difference) {
+            if (image != null && rubVersion > 0 && rub.stamps.isNotEmpty()) {
+                drawIntoCanvas { canvas ->
+                    val native = canvas.nativeCanvas
+                    val layer = native.saveLayer(0f, 0f, size.width, size.height, null)
                     drawImage(image, dstSize = pixelSize)
+                    for (stamp in rub.stamps) {
+                        native.save()
+                        native.translate(stamp.x * size.width, stamp.y * size.width)
+                        native.drawCircle(0f, 0f, eraserRadius, rubPaint)
+                        native.restore()
+                    }
+                    native.restoreToCount(layer)
                 }
+            } else {
+                image?.let { drawImage(it, dstSize = pixelSize) }
             }
             drawCircle(InkBlack, eraserRadius, center, style = Stroke(1.dp.toPx()))
         } else {
@@ -218,12 +240,13 @@ internal class InkBrush {
     private var graphiteFilter: PorterDuffColorFilter? = null
 
     fun draw(target: NativeCanvas, points: List<InkPoint>, scale: Float, density: Float,
-             weight: Float, kind: BrushKind, color: Int) {
+             weight: Float, kind: BrushKind, color: Int, opacity: Float = 1f) {
         if (points.isEmpty()) return
         val baseWidth = weight * density
         val first = sample(points, 0, scale, density)
         val flat = kind == BrushKind.HIGHLIGHTER
         paint.color = color
+        paint.maskFilter = if (opacity < 1f) BlurMaskFilter(0.8f * density, BlurMaskFilter.Blur.NORMAL) else null
         val pencil = kind == BrushKind.PENCIL
         paint.shader = if (pencil) graphite else null
         if (pencil && graphiteColor != color) {
@@ -232,7 +255,7 @@ internal class InkBrush {
         }
         paint.colorFilter = if (pencil) graphiteFilter else null
         paint.strokeCap = if (flat) Paint.Cap.SQUARE else Paint.Cap.ROUND
-        paint.alpha = alpha(kind, first.pressure)
+        paint.alpha = (alpha(kind, first.pressure) * opacity).roundToInt()
         val radius = kind.diameter(baseWidth, first.pressure) / 2f
         paint.style = Paint.Style.FILL
         if (flat) {
@@ -266,7 +289,7 @@ internal class InkBrush {
             if (!flat) {
                 val pressure = (previous.pressure + 2f * current.pressure + next.pressure) / 4f
                 paint.strokeWidth = kind.diameter(baseWidth, pressure)
-                paint.alpha = alpha(kind, pressure)
+                paint.alpha = (alpha(kind, pressure) * opacity).roundToInt()
                 target.drawPath(path, paint)
             }
             start = after
@@ -275,7 +298,7 @@ internal class InkBrush {
         }
         val pressure = (previous.pressure + current.pressure) / 2f
         paint.strokeWidth = kind.diameter(baseWidth, pressure)
-        paint.alpha = alpha(kind, pressure)
+        paint.alpha = (alpha(kind, pressure) * opacity).roundToInt()
         if (flat) {
             path.lineTo(current.x, current.y)
             target.drawPath(path, paint)
@@ -358,7 +381,7 @@ private class InkCache(private val brush: InkBrush) {
             val target = checkNotNull(canvas)
             for (index in (if (appendOnly) previous.size else 0) until strokes.size) {
                 val stroke = strokes[index]
-                brush.draw(target, stroke.points, size.width.toFloat(), density, stroke.weight, stroke.kind, stroke.color)
+                brush.draw(target, stroke.points, size.width.toFloat(), density, stroke.weight, stroke.kind, stroke.color, stroke.opacity)
             }
             previous = strokes
         }
