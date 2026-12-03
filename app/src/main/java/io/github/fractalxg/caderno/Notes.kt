@@ -8,7 +8,9 @@ import java.util.UUID
 import java.util.concurrent.Executors
 
 internal data class InkPoint(val x: Float, val y: Float, val time: Long, val pressure: Float)
-internal data class PenStroke(val points: List<InkPoint>, val weight: Float)
+internal data class PenStroke(
+    val points: List<InkPoint>, val weight: Float, val kind: BrushKind = BrushKind.PEN
+)
 
 internal data class Note(
     val id: String = UUID.randomUUID().toString(),
@@ -108,7 +110,8 @@ private fun readStrokes(strokes: JSONArray): List<PenStroke> = List(strokes.leng
         val point = points.getJSONArray(it)
         InkPoint(point.getDouble(0).toFloat(), point.getDouble(1).toFloat(),
             point.getLong(2), point.getDouble(3).toFloat())
-    }, stroke.getDouble("weight").toFloat())
+    }, stroke.getDouble("weight").toFloat(),
+        BrushKind.entries.find { it.name == stroke.optString("kind") } ?: BrushKind.PEN)
 }
 
 private fun encode(note: Note): String {
@@ -121,7 +124,7 @@ private fun encode(note: Note): String {
                 points.put(JSONArray().put(it.x.toDouble()).put(it.y.toDouble())
                     .put(it.time).put(it.pressure.toDouble()))
             }
-            strokes.put(JSONObject().put("weight", stroke.weight.toDouble()).put("points", points))
+            strokes.put(JSONObject().put("weight", stroke.weight.toDouble()).put("points", points).put("kind", stroke.kind.name))
         }
         pages.put(strokes)
     }

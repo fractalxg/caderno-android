@@ -6,8 +6,8 @@ import org.junit.Test
 
 class EraserTest {
     @Test
-    fun fastSwipeErasesStrokeAtCrossing() {
-        val crossing = stroke(point(0.1f, 0.5f), point(0.9f, 0.5f))
+    fun fastSwipeSplitsStrokeAtCrossing() {
+        val crossing = stroke(point(0.1f, 0.5f), point(0.9f, 0.5f)).copy(kind = BrushKind.PENCIL)
         val untouched = stroke(point(0.1f, 0.2f), point(0.2f, 0.2f))
 
         val remaining = eraseStrokes(
@@ -16,7 +16,11 @@ class EraserTest {
             0.02f
         )
 
-        assertEquals(listOf(untouched), remaining)
+        assertEquals(3, remaining.size)
+        assertEquals(0.48f, remaining[0].points.last().x, 0.001f)
+        assertEquals(0.52f, remaining[1].points.first().x, 0.001f)
+        assertEquals(BrushKind.PENCIL, remaining[1].kind)
+        assertSame(untouched, remaining[2])
     }
 
     @Test
@@ -26,9 +30,23 @@ class EraserTest {
     }
 
     @Test
-    fun tapNearMiddleOfSegmentErasesStroke() {
+    fun tapNearMiddleRemovesOnlySmallPart() {
         val line = stroke(point(0.1f, 0.5f), point(0.9f, 0.5f))
-        assertEquals(emptyList<PenStroke>(), eraseStrokes(listOf(line), listOf(point(0.5f, 0.51f)), 0.02f))
+        val parts = eraseStrokes(listOf(line), listOf(point(0.5f, 0.51f)), 0.02f)
+        assertEquals(2, parts.size)
+        assertEquals(0.1f, parts.first().points.first().x, 0f)
+        assertEquals(0.4827f, parts.first().points.last().x, 0.001f)
+        assertEquals(0.5173f, parts.last().points.first().x, 0.001f)
+        assertEquals(0.9f, parts.last().points.last().x, 0f)
+    }
+
+    @Test
+    fun gapOverSeveralSamplesKeepsBothSides() {
+        val line = stroke(point(0.1f, 0.5f), point(0.45f, 0.5f), point(0.55f, 0.5f), point(0.9f, 0.5f))
+        val parts = eraseStrokes(listOf(line), listOf(point(0.5f, 0.5f)), 0.1f)
+        assertEquals(2, parts.size)
+        assertEquals(0.4f, parts.first().points.last().x, 0.001f)
+        assertEquals(0.6f, parts.last().points.first().x, 0.001f)
     }
 
     @Test

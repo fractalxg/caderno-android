@@ -1,6 +1,8 @@
 package io.github.fractalxg.caderno
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Shader
 import android.graphics.Canvas as NativeCanvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -24,6 +26,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.input.pointer.RequestDisallowInterceptTouchEvent
@@ -43,9 +48,10 @@ internal val InkBlack = Color(0xFF232321)
 internal fun Paper(
     strokes: List<PenStroke>,
     weight: Float,
+    kind: BrushKind,
     eraserSelected: Boolean,
     onStroke: (PenStroke) -> Unit,
-    onErase: (List<InkPoint>, Float) -> Unit,
+    onErase: (List<InkPoint>, Float, Float) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
@@ -55,9 +61,17 @@ internal fun Paper(
     var pointer by remember { mutableIntStateOf(-1) }
     var width by remember { mutableIntStateOf(1) }
     val minimumDistance = with(LocalDensity.current) { 0.5.dp.toPx() }
+    val paperDensity = LocalDensity.current.density
     val eraserRadius = with(LocalDensity.current) { 12.dp.toPx() }
     val brush = remember { InkBrush() }
     val cache = remember { InkCache(brush) }
+    val eraserPath = remember { Path() }
+    val eraserOutline = remember { Path() }
+    val eraserPaint = remember { Paint().apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    } }
     val disallow = remember { RequestDisallowInterceptTouchEvent() }
 
     fun append(event: MotionEvent, index: Int, history: Int? = null, terminal: Boolean = false) {
@@ -121,8 +135,8 @@ internal fun Paper(
                             if (enabled && event.flags and MotionEvent.FLAG_CANCELED == 0) {
                                 append(event, index, terminal = true)
                                 val points = active.toList()
-                                if (erasing) onErase(points, eraserRadius / width)
-                                else onStroke(PenStroke(points, weight))
+                                if (erasing) onErase(points, eraserRadius / width, paperDensity / width)
+                                else onStroke(PenStroke(points, weight, kind))
                             }
                             active.clear()
                             pointer = -1
@@ -147,25 +161,38 @@ internal fun Paper(
                 Offset(size.width - 13.dp.toPx(), y), 1.dp.toPx())
         }
         val pixelSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
-        cache.update(strokes, pixelSize, density)?.let { drawImage(it, dstSize = pixelSize) }
-        if (erasing) {
-            active.lastOrNull()?.let { point ->
-                val center = Offset(point.x * size.width, point.y * size.width)
-                drawCircle(PaperWhite.copy(alpha = 0.5f), eraserRadius, center)
-                drawCircle(InkBlack, eraserRadius, center, style = Stroke(1.dp.toPx()))
+        val image = cache.update(strokes, pixelSize, density)
+        val eraserPoint = if (erasing) active.lastOrNull() else null
+        if (eraserPoint != null) {
+            eraserPath.rewind()
+            eraserOutline.rewind()
+            val first = active.first()
+            eraserPath.moveTo(first.x * size.width, first.y * size.width)
+            for (index in 1 until active.size) {
+                val point = active[index]
+                eraserPath.lineTo(point.x * size.width, point.y * size.width)
             }
+            eraserPaint.strokeWidth = eraserRadius * 2f
+            eraserPaint.getFillPath(eraserPath, eraserOutline)
+            val center = Offset(eraserPoint.x * size.width, eraserPoint.y * size.width)
+            eraserOutline.addCircle(center.x, center.y, eraserRadius, Path.Direction.CW)
+            if (image != null) {
+                clipPath(eraserOutline.asComposePath(), ClipOp.Difference) {
+                    drawImage(image, dstSize = pixelSize)
+                }
+            }
+            drawCircle(InkBlack, eraserRadius, center, style = Stroke(1.dp.toPx()))
         } else {
-            drawIntoCanvas { brush.draw(it.nativeCanvas, active, size.width, density, weight) }
+            image?.let { drawImage(it, dstSize = pixelSize) }
+            drawIntoCanvas { brush.draw(it.nativeCanvas, active, size.width, density, weight, kind) }
         }
     }
 }
 
-internal fun inkDiameter(baseWidth: Float, pressure: Float) = baseWidth * (0.55f + 0.8f * pressure)
-
 private fun MotionEvent.isPen(index: Int): Boolean =
     getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS || getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
 
-private class InkBrush {
+internal class InkBrush {
     private val path = Path()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = InkBlack.toArgb()
@@ -173,36 +200,82 @@ private class InkBrush {
         strokeJoin = Paint.Join.ROUND
     }
 
-    fun draw(target: NativeCanvas, points: List<InkPoint>, scale: Float, density: Float, weight: Float) {
+    private val graphite by lazy {
+        val tileSize = 32
+        val tile = Bitmap.createBitmap(tileSize, tileSize, Bitmap.Config.ARGB_8888)
+        val random = kotlin.random.Random(343)
+        val pixels = IntArray(tileSize * tileSize) {
+            android.graphics.Color.argb(random.nextInt(25, 220), 56, 53, 49)
+        }
+        tile.setPixels(pixels, 0, tileSize, 0, 0, tileSize, tileSize)
+        BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+    }
+
+    fun draw(target: NativeCanvas, points: List<InkPoint>, scale: Float, density: Float,
+             weight: Float, kind: BrushKind) {
         if (points.isEmpty()) return
         val baseWidth = weight * density
         val first = sample(points, 0, scale, density)
+        val flat = kind == BrushKind.HIGHLIGHTER
+        paint.color = if (flat) android.graphics.Color.rgb(248, 192, 31) else InkBlack.toArgb()
+        paint.shader = if (kind == BrushKind.PENCIL) graphite else null
+        paint.strokeCap = if (flat) Paint.Cap.SQUARE else Paint.Cap.ROUND
+        paint.alpha = alpha(kind, first.pressure)
+        val radius = kind.diameter(baseWidth, first.pressure) / 2f
         paint.style = Paint.Style.FILL
-        target.drawCircle(first.x, first.y, inkDiameter(baseWidth, first.pressure) / 2f, paint)
+        if (flat) {
+            val last = points.last()
+            if (points.all { it.x == last.x && it.y == last.y }) {
+                target.drawRect(first.x - radius, first.y - radius, first.x + radius, first.y + radius, paint)
+                return
+            }
+        } else {
+            target.drawCircle(first.x, first.y, radius, paint)
+        }
         if (points.size == 1) return
 
         paint.style = Paint.Style.STROKE
         var previous = first
         var current = sample(points, 1, scale, density)
         var start = Offset(first.x, first.y)
+        path.rewind()
+        path.moveTo(start.x, start.y)
         for (index in 1 until points.lastIndex) {
             val next = sample(points, index + 1, scale, density)
             val before = join(current, previous, 3f * density)
             val after = join(current, next, 3f * density)
 
-            path.rewind()
-            path.moveTo(start.x, start.y)
+            if (!flat) {
+                path.rewind()
+                path.moveTo(start.x, start.y)
+            }
             path.lineTo(before.x, before.y)
             path.quadTo(current.x, current.y, after.x, after.y)
-            paint.strokeWidth = inkDiameter(baseWidth,
-                (previous.pressure + 2f * current.pressure + next.pressure) / 4f)
-            target.drawPath(path, paint)
+            if (!flat) {
+                val pressure = (previous.pressure + 2f * current.pressure + next.pressure) / 4f
+                paint.strokeWidth = kind.diameter(baseWidth, pressure)
+                paint.alpha = alpha(kind, pressure)
+                target.drawPath(path, paint)
+            }
             start = after
             previous = current
             current = next
         }
-        paint.strokeWidth = inkDiameter(baseWidth, (previous.pressure + current.pressure) / 2f)
-        target.drawLine(start.x, start.y, current.x, current.y, paint)
+        val pressure = (previous.pressure + current.pressure) / 2f
+        paint.strokeWidth = kind.diameter(baseWidth, pressure)
+        paint.alpha = alpha(kind, pressure)
+        if (flat) {
+            path.lineTo(current.x, current.y)
+            target.drawPath(path, paint)
+        } else {
+            target.drawLine(start.x, start.y, current.x, current.y, paint)
+        }
+    }
+
+    private fun alpha(kind: BrushKind, pressure: Float): Int = when (kind) {
+        BrushKind.PENCIL -> (115f + 140f * pressure).roundToInt()
+        BrushKind.PEN -> 255
+        BrushKind.HIGHLIGHTER -> 94
     }
 
     private fun sample(points: List<InkPoint>, index: Int, scale: Float, density: Float): BrushPoint {
@@ -273,7 +346,7 @@ private class InkCache(private val brush: InkBrush) {
             val target = checkNotNull(canvas)
             for (index in (if (appendOnly) previous.size else 0) until strokes.size) {
                 val stroke = strokes[index]
-                brush.draw(target, stroke.points, size.width.toFloat(), density, stroke.weight)
+                brush.draw(target, stroke.points, size.width.toFloat(), density, stroke.weight, stroke.kind)
             }
             previous = strokes
         }

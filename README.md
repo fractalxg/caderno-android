@@ -3,8 +3,8 @@
 App Android de anotações manuscritas em Kotlin, Gradle e Jetpack Compose com Material 3. Requer Android 8 (API 26) ou superior.
 
 1. Toque em **Nova nota**, dê um título e escreva na folha.
-2. Escreva com uma caneta que o Android identifica como stylus. Ajuste a **Espessura** e veja a ponta ao lado da barra. A pressão depende dos dados fornecidos pela caneta e pelo aparelho.
-3. Deslize o dedo sobre a folha para virar a página, ou use **Anterior** e **Próxima**. Toque no ícone da borracha e passe a caneta sobre os traços que quer apagar.
+2. Escreva com uma caneta que o Android identifica como stylus. Escolha **Lápis**, **Caneta** ou **Marca-texto**. Abra o controle pelo ícone de espessura para ver a ponta e uma amostra do traço. A pressão depende dos dados fornecidos pela caneta e pelo aparelho.
+3. Deslize o dedo sobre a folha para virar a página, ou use **Anterior** e **Próxima**. Toque no ícone da borracha e passe a caneta sobre a parte que quer apagar.
 4. Toque em **Converter em texto**. A primeira conversão baixa o modelo de português do Brasil do ML Kit. Depois do download, a conversão roda no aparelho e pode ser usada offline.
 5. Na aba **Texto**, revise, edite, copie ou limpe a transcrição com o ícone da borracha. A escrita fica na aba **Escrita**. As notas são salvas no próprio aparelho.
 

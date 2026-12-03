@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +25,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -157,7 +160,11 @@ private fun NoteEditor(
     var transcriptOpen by rememberSaveable { mutableStateOf(false) }
     var eraseMode by rememberSaveable { mutableStateOf(false) }
     var clearingText by rememberSaveable { mutableStateOf(false) }
-    var brushWidth by rememberSaveable { mutableFloatStateOf(2.6f) }
+    var kind by rememberSaveable { mutableStateOf(BrushKind.PEN) }
+    var widths by rememberSaveable { mutableStateOf(BrushKind.entries.map { it.defaultWidth }.toFloatArray()) }
+    var thicknessOpen by remember { mutableStateOf(false) }
+    val beforeErasure = remember { mutableStateMapOf<Int, List<PenStroke>>() }
+    val brushWidth = widths[kind.ordinal]
     var deleting by rememberSaveable { mutableStateOf(false) }
     var replacing by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -245,24 +252,37 @@ private fun NoteEditor(
                 }
             } else {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Espessura", style = MaterialTheme.typography.labelSmall)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Slider(
-                                value = brushWidth,
-                                onValueChange = { brushWidth = it },
-                                valueRange = 1.2f..7f,
-                                enabled = !busy,
-                                modifier = Modifier.weight(1f).semantics {
-                                    contentDescription = "Espessura do traço"
-                                }
-                            )
-                            Canvas(Modifier.size(36.dp)) {
-                                // The same diameter as the ink at normal pressure.
-                                drawCircle(InkBlack, radius = (inkDiameter(brushWidth, 0.58f) / 2f).dp.toPx())
+                    for (option in BrushKind.entries) {
+                        FilledTonalIconToggleButton(
+                            checked = !eraseMode && kind == option,
+                            onCheckedChange = { kind = option; eraseMode = false },
+                            enabled = !busy
+                        ) {
+                            Icon(painterResource(option.icon), contentDescription = option.title)
+                        }
+                    }
+                    Box {
+                        IconButton(enabled = !busy, onClick = { thicknessOpen = true }) {
+                            Icon(painterResource(R.drawable.ic_tip_width), contentDescription = "Espessura da ponta")
+                        }
+                        DropdownMenu(expanded = thicknessOpen, onDismissRequest = { thicknessOpen = false }) {
+                            Column(Modifier.width(240.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                Text("Espessura · " + kind.title, style = MaterialTheme.typography.titleSmall)
+                                BrushPreview(kind, brushWidth)
+                                Slider(
+                                    value = brushWidth,
+                                    onValueChange = { value ->
+                                        widths = widths.copyOf().also { it[kind.ordinal] = value }
+                                    },
+                                    valueRange = kind.widths,
+                                    modifier = Modifier.fillMaxWidth().semantics {
+                                        contentDescription = "Espessura da ponta"
+                                    }
+                                )
                             }
                         }
                     }
@@ -273,17 +293,21 @@ private fun NoteEditor(
                     ) {
                         Icon(painterResource(R.drawable.ic_eraser), contentDescription = "Borracha")
                     }
-                    TextButton(
-                        enabled = note.pages.getOrNull(pager.currentPage)?.isNotEmpty() == true &&
-                            !busy && !pager.isScrollInProgress,
+                    IconButton(
+                        enabled = !busy && !pager.isScrollInProgress &&
+                            (pager.currentPage in beforeErasure ||
+                                note.pages.getOrNull(pager.currentPage)?.isNotEmpty() == true),
                         onClick = {
                             val index = pager.currentPage
+                            val restored = beforeErasure.remove(index)
                             update { current ->
                                 val page = current.pages.getOrNull(index).orEmpty()
-                                current.withPage(index, page.dropLast(1))
+                                current.withPage(index, restored ?: page.dropLast(1))
                             }
                         }
-                    ) { Text("Desfazer") }
+                    ) {
+                        Icon(painterResource(R.drawable.ic_undo), contentDescription = "Desfazer")
+                    }
                 }
                 HorizontalPager(
                     state = pager,
@@ -295,19 +319,22 @@ private fun NoteEditor(
                     Paper(
                         strokes = note.pages.getOrNull(index).orEmpty(),
                         weight = brushWidth,
+                        kind = kind,
                         eraserSelected = eraseMode,
                         modifier = Modifier.fillMaxSize(),
                         enabled = !busy && !pager.isScrollInProgress && index == pager.settledPage,
                         onStroke = { stroke ->
+                            beforeErasure.remove(index)
                             update { current ->
                                 current.withPage(index, current.pages.getOrNull(index).orEmpty() + stroke)
                             }
                         },
-                        onErase = { points, radius ->
-                            update { current ->
-                                val page = current.pages.getOrNull(index).orEmpty()
-                                val remaining = eraseStrokes(page, points, radius)
-                                if (remaining === page) current else current.withPage(index, remaining)
+                        onErase = { points, radius, dpInPaper ->
+                            val page = note.pages.getOrNull(index).orEmpty()
+                            val remaining = eraseStrokes(page, points, radius, dpInPaper)
+                            if (remaining !== page) {
+                                beforeErasure[index] = page
+                                update { it.withPage(index, remaining) }
                             }
                         }
                     )
@@ -361,5 +388,35 @@ private fun NoteEditor(
             text = { Text("A conversão usará todos os traços da nota e substituirá o texto atual.") },
             confirmButton = { TextButton(onClick = { replacing = false; recognize() }) { Text("Converter") } },
             dismissButton = { TextButton(onClick = { replacing = false }) { Text("Cancelar") } })
+    }
+}
+private val BrushKind.icon: Int get() = when (this) {
+    BrushKind.PENCIL -> R.drawable.ic_pencil
+    BrushKind.PEN -> R.drawable.ic_pen
+    BrushKind.HIGHLIGHTER -> R.drawable.ic_highlighter
+}
+
+@Composable
+private fun BrushPreview(kind: BrushKind, width: Float) {
+    val brush = remember { InkBrush() }
+    val paper = Color(0xFFFAF8EF)
+    Surface(shape = RoundedCornerShape(12.dp), color = paper, modifier = Modifier.padding(top = 8.dp)) {
+        Canvas(
+            Modifier.fillMaxWidth().height(58.dp).semantics { contentDescription = "Prévia da ponta e do traço" }
+        ) {
+            val scale = size.width
+            val y = center.y / scale
+            val tip = InkPoint(0.16f, y, 0, 0.58f)
+            val sample = listOf(
+                InkPoint(0.34f, y + 0.025f, 0, 0.4f),
+                InkPoint(0.49f, y - 0.025f, 15, 0.6f),
+                InkPoint(0.64f, y + 0.025f, 30, 0.8f),
+                InkPoint(0.83f, y - 0.018f, 45, 0.65f)
+            )
+            drawIntoCanvas {
+                brush.draw(it.nativeCanvas, listOf(tip), scale, density, width, kind)
+                brush.draw(it.nativeCanvas, sample, scale, density, width, kind)
+            }
+        }
     }
 }
