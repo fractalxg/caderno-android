@@ -3,10 +3,10 @@
 App Android de anotações manuscritas em Kotlin, Gradle e Jetpack Compose com Material 3. Requer Android 8 (API 26) ou superior.
 
 1. Toque em **Nova nota**, dê um título e escreva na folha.
-2. Para uma caneta que o Android identifica como stylus, use **Só caneta** para ignorar toques de dedo na folha. Canetas capacitivas que funcionam como dedo escrevem com esse modo desativado. A pressão depende do que a caneta e o aparelho reportam ao Android.
-3. Deslize o dedo sobre a folha para virar a página com **Só caneta** ativo. Os botões **Anterior** e **Próxima** funcionam nos dois modos.
+2. Escreva com uma caneta que o Android identifica como stylus. Ajuste a **Espessura** e veja a ponta ao lado da barra. A pressão depende dos dados fornecidos pela caneta e pelo aparelho.
+3. Deslize o dedo sobre a folha para virar a página, ou use **Anterior** e **Próxima**. Toque no ícone da borracha e passe a caneta sobre os traços que quer apagar.
 4. Toque em **Converter em texto**. A primeira conversão baixa o modelo de português do Brasil do ML Kit. Depois do download, a conversão roda no aparelho e pode ser usada offline.
-5. Na aba **Texto**, revise, edite ou copie a transcrição. A escrita original fica na aba **Escrita**. As notas são salvas no próprio aparelho.
+5. Na aba **Texto**, revise, edite, copie ou limpe a transcrição com o ícone da borracha. A escrita fica na aba **Escrita**. As notas são salvas no próprio aparelho.
 
 A folha tem fundo fosco, linhas suaves e um traço grafite com curvas suavizadas com espessura ajustável pelo controle deslizante. A biblioteca usa cartões e contornos inspirados no painel do [COLMI R12 Android](https://github.com/fractalxg/colmi-r12-android/blob/main/app/src/main/java/io/github/fractalxg/colmir12/RingPanel.kt).
 

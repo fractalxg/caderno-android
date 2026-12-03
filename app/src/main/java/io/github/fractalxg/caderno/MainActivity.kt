@@ -8,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -90,7 +92,10 @@ private fun Notebook(store: NoteStore) {
         } else {
             key(note.id) {
                 NoteEditor(note, Modifier.widthIn(max = 840.dp).fillMaxWidth(), update = { change ->
-                    notes.find { it.id == note.id }?.let { save(change(it)) }
+                    notes.find { it.id == note.id }?.let { current ->
+                        val changed = change(current)
+                        if (changed !== current) save(changed)
+                    }
                 }, back = { selected = null }, delete = {
                     store.delete(note.id)
                     notes.removeAll { it.id == note.id }
@@ -150,7 +155,8 @@ private fun NoteEditor(
     val context = LocalContext.current
     var client by remember { mutableStateOf<Handwriting?>(null) }
     var transcriptOpen by rememberSaveable { mutableStateOf(false) }
-    var penOnly by rememberSaveable { mutableStateOf(false) }
+    var eraseMode by rememberSaveable { mutableStateOf(false) }
+    var clearingText by rememberSaveable { mutableStateOf(false) }
     var brushWidth by rememberSaveable { mutableFloatStateOf(2.6f) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var replacing by rememberSaveable { mutableStateOf(false) }
@@ -223,29 +229,49 @@ private fun NoteEditor(
                 OutlinedTextField(value = note.transcript, onValueChange = { value -> update { it.copy(transcript = value) } },
                     modifier = Modifier.fillMaxWidth(), minLines = 6, enabled = !busy,
                     label = { Text("Texto da nota") }, shape = RoundedCornerShape(18.dp))
-                FilledTonalButton(enabled = note.transcript.isNotBlank(), onClick = {
-                    context.getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText(note.displayTitle, note.transcript))
-                    status = "Texto copiado."
-                }) { Text("Copiar texto") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    FilledTonalButton(enabled = note.transcript.isNotBlank(), onClick = {
+                        context.getSystemService(ClipboardManager::class.java)
+                            .setPrimaryClip(ClipData.newPlainText(note.displayTitle, note.transcript))
+                        status = "Texto copiado."
+                    }) { Text("Copiar texto") }
+                    IconButton(
+                        enabled = note.transcript.isNotEmpty() && !busy,
+                        onClick = { clearingText = true }
+                    ) {
+                        Icon(painterResource(R.drawable.ic_eraser), contentDescription = "Limpar texto")
+                    }
+                }
             } else {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterChip(selected = penOnly, onClick = { penOnly = !penOnly },
-                        label = { Text("Só caneta") })
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.weight(1f)) {
                         Text("Espessura", style = MaterialTheme.typography.labelSmall)
-                        Slider(
-                            value = brushWidth,
-                            onValueChange = { brushWidth = it },
-                            valueRange = 1.2f..7f,
-                            enabled = !busy,
-                            modifier = Modifier.fillMaxWidth().semantics {
-                                contentDescription = "Espessura do traço"
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Slider(
+                                value = brushWidth,
+                                onValueChange = { brushWidth = it },
+                                valueRange = 1.2f..7f,
+                                enabled = !busy,
+                                modifier = Modifier.weight(1f).semantics {
+                                    contentDescription = "Espessura do traço"
+                                }
+                            )
+                            Canvas(Modifier.size(36.dp)) {
+                                // The same diameter as the ink at normal pressure.
+                                drawCircle(InkBlack, radius = (inkDiameter(brushWidth, 0.58f) / 2f).dp.toPx())
                             }
-                        )
+                        }
+                    }
+                    FilledTonalIconToggleButton(
+                        checked = eraseMode,
+                        onCheckedChange = { eraseMode = it },
+                        enabled = !busy
+                    ) {
+                        Icon(painterResource(R.drawable.ic_eraser), contentDescription = "Borracha")
                     }
                     TextButton(
                         enabled = note.pages.getOrNull(pager.currentPage)?.isNotEmpty() == true &&
@@ -263,18 +289,25 @@ private fun NoteEditor(
                     state = pager,
                     modifier = Modifier.fillMaxWidth().aspectRatio(PaperAspectRatio).clipToBounds(),
                     pageSpacing = 12.dp,
-                    userScrollEnabled = penOnly && !busy,
+                    userScrollEnabled = !busy,
                     beyondViewportPageCount = 1
                 ) { index ->
                     Paper(
                         strokes = note.pages.getOrNull(index).orEmpty(),
                         weight = brushWidth,
-                        stylusOnly = penOnly,
+                        eraserSelected = eraseMode,
                         modifier = Modifier.fillMaxSize(),
                         enabled = !busy && !pager.isScrollInProgress && index == pager.settledPage,
                         onStroke = { stroke ->
                             update { current ->
                                 current.withPage(index, current.pages.getOrNull(index).orEmpty() + stroke)
+                            }
+                        },
+                        onErase = { points, radius ->
+                            update { current ->
+                                val page = current.pages.getOrNull(index).orEmpty()
+                                val remaining = eraseStrokes(page, points, radius)
+                                if (remaining === page) current else current.withPage(index, remaining)
                             }
                         }
                     )
@@ -307,6 +340,21 @@ private fun NoteEditor(
             text = { Text("A escrita e o texto desta nota serão apagados.") },
             confirmButton = { TextButton(onClick = delete) { Text("Excluir") } },
             dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancelar") } })
+    }
+    if (clearingText) {
+        AlertDialog(
+            onDismissRequest = { clearingText = false },
+            title = { Text("Limpar texto?") },
+            text = { Text("O texto da nota será apagado. A escrita à mão ficará salva.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    update { it.copy(transcript = "") }
+                    status = ""
+                    clearingText = false
+                }) { Text("Limpar") }
+            },
+            dismissButton = { TextButton(onClick = { clearingText = false }) { Text("Cancelar") } }
+        )
     }
     if (replacing) {
         AlertDialog(onDismissRequest = { replacing = false }, title = { Text("Substituir o texto?") },

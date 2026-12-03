@@ -17,6 +17,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -35,23 +36,26 @@ import androidx.compose.ui.unit.dp
 internal const val PaperAspectRatio = 0.68f
 
 private val PaperWhite = Color(0xFFFAF8EF)
-private val InkBlack = Color(0xFF232321)
+internal val InkBlack = Color(0xFF232321)
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun Paper(
     strokes: List<PenStroke>,
     weight: Float,
-    stylusOnly: Boolean,
+    eraserSelected: Boolean,
     onStroke: (PenStroke) -> Unit,
+    onErase: (List<InkPoint>, Float) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
     val shape = RoundedCornerShape(22.dp)
     val active = remember { mutableStateListOf<InkPoint>() }
+    var erasing by remember { mutableStateOf(false) }
     var pointer by remember { mutableIntStateOf(-1) }
     var width by remember { mutableIntStateOf(1) }
     val minimumDistance = with(LocalDensity.current) { 0.5.dp.toPx() }
+    val eraserRadius = with(LocalDensity.current) { 12.dp.toPx() }
     val brush = remember { InkBrush() }
     val cache = remember { InkCache(brush) }
     val disallow = remember { RequestDisallowInterceptTouchEvent() }
@@ -91,21 +95,17 @@ internal fun Paper(
             .pointerInteropFilter(disallow) { event ->
                 val index = event.actionIndex
                 if (event.actionMasked == MotionEvent.ACTION_DOWN &&
-                    (!enabled || (stylusOnly && event.getToolType(index) != MotionEvent.TOOL_TYPE_STYLUS))
+                    (!enabled || !event.isPen(index))
                 ) return@pointerInteropFilter false
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                        val pen = event.getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS
-                        if ((pointer == -1 && (pen || !stylusOnly)) ||
-                            (pen && event.findPointerIndex(pointer).let {
-                                it >= 0 && event.getToolType(it) != MotionEvent.TOOL_TYPE_STYLUS
-                            })) {
+                        if (pointer == -1 && event.isPen(index)) {
                             active.clear()
+                            erasing = eraserSelected || event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
                             pointer = event.getPointerId(index)
                             append(event, index)
                             disallow(true)
                         }
-                        // Keep listening so a pen may take over from a resting finger.
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
@@ -120,7 +120,9 @@ internal fun Paper(
                         if (event.getPointerId(index) == pointer) {
                             if (enabled && event.flags and MotionEvent.FLAG_CANCELED == 0) {
                                 append(event, index, terminal = true)
-                                onStroke(PenStroke(active.toList(), weight))
+                                val points = active.toList()
+                                if (erasing) onErase(points, eraserRadius / width)
+                                else onStroke(PenStroke(points, weight))
                             }
                             active.clear()
                             pointer = -1
@@ -146,9 +148,22 @@ internal fun Paper(
         }
         val pixelSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
         cache.update(strokes, pixelSize, density)?.let { drawImage(it, dstSize = pixelSize) }
-        drawIntoCanvas { brush.draw(it.nativeCanvas, active, size.width, density, weight) }
+        if (erasing) {
+            active.lastOrNull()?.let { point ->
+                val center = Offset(point.x * size.width, point.y * size.width)
+                drawCircle(PaperWhite.copy(alpha = 0.5f), eraserRadius, center)
+                drawCircle(InkBlack, eraserRadius, center, style = Stroke(1.dp.toPx()))
+            }
+        } else {
+            drawIntoCanvas { brush.draw(it.nativeCanvas, active, size.width, density, weight) }
+        }
     }
 }
+
+internal fun inkDiameter(baseWidth: Float, pressure: Float) = baseWidth * (0.55f + 0.8f * pressure)
+
+private fun MotionEvent.isPen(index: Int): Boolean =
+    getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS || getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
 
 private class InkBrush {
     private val path = Path()
@@ -163,7 +178,7 @@ private class InkBrush {
         val baseWidth = weight * density
         val first = sample(points, 0, scale, density)
         paint.style = Paint.Style.FILL
-        target.drawCircle(first.x, first.y, strokeWidth(baseWidth, first.pressure) / 2f, paint)
+        target.drawCircle(first.x, first.y, inkDiameter(baseWidth, first.pressure) / 2f, paint)
         if (points.size == 1) return
 
         paint.style = Paint.Style.STROKE
@@ -179,14 +194,14 @@ private class InkBrush {
             path.moveTo(start.x, start.y)
             path.lineTo(before.x, before.y)
             path.quadTo(current.x, current.y, after.x, after.y)
-            paint.strokeWidth = strokeWidth(baseWidth,
+            paint.strokeWidth = inkDiameter(baseWidth,
                 (previous.pressure + 2f * current.pressure + next.pressure) / 4f)
             target.drawPath(path, paint)
             start = after
             previous = current
             current = next
         }
-        paint.strokeWidth = strokeWidth(baseWidth, (previous.pressure + current.pressure) / 2f)
+        paint.strokeWidth = inkDiameter(baseWidth, (previous.pressure + current.pressure) / 2f)
         target.drawLine(start.x, start.y, current.x, current.y, paint)
     }
 
@@ -213,8 +228,6 @@ private class InkBrush {
         val fraction = if (distance > 2f * radius) radius / distance else 0.5f
         return Offset(from.x + dx * fraction, from.y + dy * fraction)
     }
-
-    private fun strokeWidth(baseWidth: Float, pressure: Float) = baseWidth * (0.55f + 0.8f * pressure)
 
     private data class BrushPoint(val x: Float, val y: Float, val pressure: Float)
 }
