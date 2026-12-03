@@ -2,6 +2,7 @@ package io.github.fractalxg.caderno
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.media.AudioManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -49,6 +50,7 @@ import kotlinx.coroutines.flow.collect
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         val bars = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
         val store = NoteStore(applicationContext)
@@ -85,8 +87,9 @@ class MainActivity : ComponentActivity() {
                         preferences.edit().putString("palette", it.name).apply()
                     }, soundEnabled = pageSoundEnabled, onSoundChange = {
                         pageSoundEnabled = it
+                        if (!it) pageSound.stop()
                         preferences.edit().putBoolean("page_sound", it).apply()
-                    }, onDismiss = { paletteOpen = false })
+                    }, onTestSound = { pageSound.play(forward = true) }, onDismiss = { paletteOpen = false })
                 }
             }
         }
