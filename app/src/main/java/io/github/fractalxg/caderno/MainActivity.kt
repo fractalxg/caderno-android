@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -88,7 +89,7 @@ private fun Notebook(store: NoteStore) {
             }
         } else {
             key(note.id) {
-                NoteEditor(note, content, update = { change ->
+                NoteEditor(note, Modifier.widthIn(max = 840.dp).fillMaxWidth(), update = { change ->
                     notes.find { it.id == note.id }?.let { save(change(it)) }
                 }, back = { selected = null }, delete = {
                     store.delete(note.id)
@@ -141,7 +142,6 @@ private fun Library(notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Uni
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NoteEditor(
     note: Note, modifier: Modifier, update: ((Note) -> Note) -> Unit, back: () -> Unit, delete: () -> Unit
@@ -151,7 +151,7 @@ private fun NoteEditor(
     var client by remember { mutableStateOf<Handwriting?>(null) }
     var transcriptOpen by rememberSaveable { mutableStateOf(false) }
     var penOnly by rememberSaveable { mutableStateOf(false) }
-    var thick by rememberSaveable { mutableStateOf(false) }
+    var brushWidth by rememberSaveable { mutableFloatStateOf(2.6f) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var replacing by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -198,7 +198,7 @@ private fun NoteEditor(
         }
     }
 
-    Column(modifier.fillMaxHeight().padding(horizontal = 18.dp)) {
+    Column(modifier.fillMaxHeight().padding(horizontal = 8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = back) { Text("‹  Notas") }
@@ -229,11 +229,24 @@ private fun NoteEditor(
                     status = "Texto copiado."
                 }) { Text("Copiar texto") }
             } else {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     FilterChip(selected = penOnly, onClick = { penOnly = !penOnly },
                         label = { Text("Só caneta") })
-                    FilterChip(selected = thick, onClick = { thick = !thick },
-                        label = { Text("Traço grosso") })
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Espessura", style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = brushWidth,
+                            onValueChange = { brushWidth = it },
+                            valueRange = 1.2f..7f,
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().semantics {
+                                contentDescription = "Espessura do traço"
+                            }
+                        )
+                    }
                     TextButton(
                         enabled = note.pages.getOrNull(pager.currentPage)?.isNotEmpty() == true &&
                             !busy && !pager.isScrollInProgress,
@@ -248,14 +261,14 @@ private fun NoteEditor(
                 }
                 HorizontalPager(
                     state = pager,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(0.86f).clipToBounds(),
+                    modifier = Modifier.fillMaxWidth().aspectRatio(PaperAspectRatio).clipToBounds(),
                     pageSpacing = 12.dp,
                     userScrollEnabled = penOnly && !busy,
                     beyondViewportPageCount = 1
                 ) { index ->
                     Paper(
                         strokes = note.pages.getOrNull(index).orEmpty(),
-                        weight = if (thick) 4.8f else 2.6f,
+                        weight = brushWidth,
                         stylusOnly = penOnly,
                         modifier = Modifier.fillMaxSize(),
                         enabled = !busy && !pager.isScrollInProgress && index == pager.settledPage,

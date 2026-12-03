@@ -8,7 +8,7 @@ App Android de anotações manuscritas em Kotlin, Gradle e Jetpack Compose com M
 4. Toque em **Converter em texto**. A primeira conversão baixa o modelo de português do Brasil do ML Kit. Depois do download, a conversão roda no aparelho e pode ser usada offline.
 5. Na aba **Texto**, revise, edite ou copie a transcrição. A escrita original fica na aba **Escrita**. As notas são salvas no próprio aparelho.
 
-A folha tem fundo fosco, linhas suaves e um traço grafite com duas espessuras. A biblioteca usa cartões e contornos inspirados no painel do [COLMI R12 Android](https://github.com/fractalxg/colmi-r12-android/blob/main/app/src/main/java/io/github/fractalxg/colmir12/RingPanel.kt).
+A folha tem fundo fosco, linhas suaves e um traço grafite com curvas suavizadas com espessura ajustável pelo controle deslizante. A biblioteca usa cartões e contornos inspirados no painel do [COLMI R12 Android](https://github.com/fractalxg/colmi-r12-android/blob/main/app/src/main/java/io/github/fractalxg/colmir12/RingPanel.kt).
 
 ## Compilação
 

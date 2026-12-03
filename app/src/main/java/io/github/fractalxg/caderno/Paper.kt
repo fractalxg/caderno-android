@@ -3,13 +3,14 @@ package io.github.fractalxg.caderno
 import android.graphics.Bitmap
 import android.graphics.Canvas as NativeCanvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.view.MotionEvent
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.math.roundToInt
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -22,14 +23,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.input.pointer.RequestDisallowInterceptTouchEvent
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+
+internal const val PaperAspectRatio = 0.68f
 
 private val PaperWhite = Color(0xFFFAF8EF)
 private val InkBlack = Color(0xFF232321)
@@ -49,7 +52,8 @@ internal fun Paper(
     var pointer by remember { mutableIntStateOf(-1) }
     var width by remember { mutableIntStateOf(1) }
     val minimumDistance = with(LocalDensity.current) { 0.5.dp.toPx() }
-    val cache = remember { InkCache() }
+    val brush = remember { InkBrush() }
+    val cache = remember { InkCache(brush) }
     val disallow = remember { RequestDisallowInterceptTouchEvent() }
 
     fun append(event: MotionEvent, index: Int, history: Int? = null, terminal: Boolean = false) {
@@ -73,7 +77,7 @@ internal fun Paper(
     }
 
     Canvas(
-        modifier.aspectRatio(0.86f).clip(shape).background(PaperWhite)
+        modifier.clip(shape).background(PaperWhite)
             .border(1.dp, Color(0xFFDAD5C7), shape)
             .onSizeChanged {
                 val newWidth = it.width.coerceAtLeast(1)
@@ -135,45 +139,93 @@ internal fun Paper(
             }
     ) {
         val spacing = size.width / 14f
-        for (line in 1..15) {
+        for (line in 1 until (size.height / spacing).toInt() + 1) {
             val y = line * spacing
             drawLine(Color(0xFFE8E3D7), Offset(13.dp.toPx(), y),
                 Offset(size.width - 13.dp.toPx(), y), 1.dp.toPx())
         }
         val pixelSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
         cache.update(strokes, pixelSize, density)?.let { drawImage(it, dstSize = pixelSize) }
-        drawPen(active, weight)
+        drawIntoCanvas { brush.draw(it.nativeCanvas, active, size.width, density, weight) }
     }
 }
 
-private fun DrawScope.drawPen(points: List<InkPoint>, weight: Float) {
-    if (points.isEmpty()) return
-    fun location(point: InkPoint) = Offset(point.x * size.width, point.y * size.width)
-    fun width(point: InkPoint) = weight.dp.toPx() * pressureMultiplier(point)
-
-    val first = points.first()
-    drawCircle(InkBlack, width(first) / 2f, location(first))
-    for (i in 1 until points.size) {
-        val a = points[i - 1]
-        val b = points[i]
-        drawLine(InkBlack, location(a), location(b), (width(a) + width(b)) / 2f, StrokeCap.Round)
+private class InkBrush {
+    private val path = Path()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = InkBlack.toArgb()
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
     }
+
+    fun draw(target: NativeCanvas, points: List<InkPoint>, scale: Float, density: Float, weight: Float) {
+        if (points.isEmpty()) return
+        val baseWidth = weight * density
+        val first = sample(points, 0, scale, density)
+        paint.style = Paint.Style.FILL
+        target.drawCircle(first.x, first.y, strokeWidth(baseWidth, first.pressure) / 2f, paint)
+        if (points.size == 1) return
+
+        paint.style = Paint.Style.STROKE
+        var previous = first
+        var current = sample(points, 1, scale, density)
+        var start = Offset(first.x, first.y)
+        for (index in 1 until points.lastIndex) {
+            val next = sample(points, index + 1, scale, density)
+            val before = join(current, previous, 3f * density)
+            val after = join(current, next, 3f * density)
+
+            path.rewind()
+            path.moveTo(start.x, start.y)
+            path.lineTo(before.x, before.y)
+            path.quadTo(current.x, current.y, after.x, after.y)
+            paint.strokeWidth = strokeWidth(baseWidth,
+                (previous.pressure + 2f * current.pressure + next.pressure) / 4f)
+            target.drawPath(path, paint)
+            start = after
+            previous = current
+            current = next
+        }
+        paint.strokeWidth = strokeWidth(baseWidth, (previous.pressure + current.pressure) / 2f)
+        target.drawLine(start.x, start.y, current.x, current.y, paint)
+    }
+
+    private fun sample(points: List<InkPoint>, index: Int, scale: Float, density: Float): BrushPoint {
+        val raw = points[index]
+        val x = raw.x * scale
+        val y = raw.y * scale
+        if (index == 0 || index == points.lastIndex) return BrushPoint(x, y, raw.pressure)
+        val before = points[index - 1]
+        val after = points[index + 1]
+        val dx = ((before.x + after.x) * scale - 2f * x) * 0.22f
+        val dy = ((before.y + after.y) * scale - 2f * y) * 0.22f
+        val distance = sqrt(dx * dx + dy * dy)
+        // Keep corners, accents and stroke endings close to the recorded handwriting.
+        val fraction = if (distance > 1.25f * density) 1.25f * density / distance else 1f
+        return BrushPoint(x + dx * fraction, y + dy * fraction,
+            (before.pressure + 2f * raw.pressure + after.pressure) / 4f)
+    }
+
+    private fun join(from: BrushPoint, to: BrushPoint, radius: Float): Offset {
+        val dx = to.x - from.x
+        val dy = to.y - from.y
+        val distance = sqrt(dx * dx + dy * dy)
+        val fraction = if (distance > 2f * radius) radius / distance else 0.5f
+        return Offset(from.x + dx * fraction, from.y + dy * fraction)
+    }
+
+    private fun strokeWidth(baseWidth: Float, pressure: Float) = baseWidth * (0.55f + 0.8f * pressure)
+
+    private data class BrushPoint(val x: Float, val y: Float, val pressure: Float)
 }
 
-private fun pressureMultiplier(point: InkPoint) = 0.55f + 0.8f * point.pressure
-
-private class InkCache {
+private class InkCache(private val brush: InkBrush) {
     private var pixelSize = IntSize.Zero
     private var density = 0f
     private var previous: List<PenStroke> = emptyList()
     private var bitmap: Bitmap? = null
     private var image: ImageBitmap? = null
     private var canvas: NativeCanvas? = null
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = InkBlack.toArgb()
-        strokeCap = Paint.Cap.ROUND
-    }
-
     fun update(strokes: List<PenStroke>, size: IntSize, density: Float): ImageBitmap? {
         if (strokes.isEmpty() || size.width < 1 || size.height < 1) {
             previous = emptyList()
@@ -207,23 +259,11 @@ private class InkCache {
             if (!appendOnly) bitmap?.eraseColor(android.graphics.Color.TRANSPARENT)
             val target = checkNotNull(canvas)
             for (index in (if (appendOnly) previous.size else 0) until strokes.size) {
-                drawStroke(target, strokes[index])
+                val stroke = strokes[index]
+                brush.draw(target, stroke.points, size.width.toFloat(), density, stroke.weight)
             }
             previous = strokes
         }
         return image
-    }
-
-    private fun drawStroke(target: NativeCanvas, stroke: PenStroke) {
-        val first = stroke.points.firstOrNull() ?: return
-        val scale = pixelSize.width.toFloat()
-        val weight = stroke.weight * density
-        target.drawCircle(first.x * scale, first.y * scale, weight * pressureMultiplier(first) / 2, paint)
-        for (index in 1 until stroke.points.size) {
-            val a = stroke.points[index - 1]
-            val b = stroke.points[index]
-            paint.strokeWidth = weight * (pressureMultiplier(a) + pressureMultiplier(b)) / 2
-            target.drawLine(a.x * scale, a.y * scale, b.x * scale, b.y * scale, paint)
-        }
     }
 }
