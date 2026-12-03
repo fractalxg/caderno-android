@@ -17,8 +17,10 @@ internal data class Note(
     val title: String = "",
     val transcript: String = "",
     val pages: List<List<PenStroke>> = listOf(emptyList()),
-    val updated: Long = System.currentTimeMillis()
+    val updated: Long = System.currentTimeMillis(),
+    val paperType: PaperType = PaperType.LINED
 ) {
+    val filledPageCount get() = pages.count { it.isNotEmpty() }
     val displayTitle get() = title.ifBlank { "Sem título" }
 
     fun withPage(index: Int, strokes: List<PenStroke>): Note {
@@ -52,7 +54,8 @@ internal class NoteStore(context: Context) {
         }?.takeIf { it.isNotEmpty() }
             ?: listOf(readStrokes(note.optJSONArray("ink") ?: JSONArray()))
 
-        Note(id, note.getString("title"), note.getString("transcript"), pages, note.getLong("updated"))
+        val paperType = PaperType.entries.find { it.name == note.optString("paperType") } ?: PaperType.LINED
+        Note(id, note.getString("title"), note.getString("transcript"), pages, note.getLong("updated"), paperType)
     }.onFailure { Log.e("Caderno", "Falha ao abrir a nota", it) }.getOrNull()
 
     fun save(note: Note) = enqueue(note.id, note)
@@ -129,5 +132,5 @@ private fun encode(note: Note): String {
         pages.put(strokes)
     }
     return JSONObject().put("title", note.title).put("transcript", note.transcript)
-        .put("pages", pages).put("updated", note.updated).toString()
+        .put("pages", pages).put("updated", note.updated).put("paperType", note.paperType.name).toString()
 }

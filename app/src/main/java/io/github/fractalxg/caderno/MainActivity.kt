@@ -8,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,13 +59,22 @@ class MainActivity : ComponentActivity() {
                     ?: AppPalette.LAVENDER)
             }
             var paletteOpen by rememberSaveable { mutableStateOf(false) }
+            var pageSoundEnabled by remember { mutableStateOf(preferences.getBoolean("page_sound", true)) }
+            val pageSound = remember { PageTurnSound(applicationContext) }
+            DisposableEffect(pageSound) { onDispose { pageSound.close() } }
+            SideEffect {
+                val barsController = WindowCompat.getInsetsController(window, window.decorView)
+                barsController.isAppearanceLightStatusBars = !palette.isDark
+                barsController.isAppearanceLightNavigationBars = !palette.isDark
+            }
             var colors by remember {
                 mutableStateOf(BrushKind.entries.map { preferences.getInt("ink_" + it.name, it.defaultColor) })
             }
             val scheme = remember(palette) { palette.colors() }
             MaterialTheme(colorScheme = scheme) {
                 Surface(Modifier.fillMaxSize(), color = scheme.background) {
-                    Notebook(store, { paletteOpen = true }, colors) { brush, color ->
+                    Notebook(store, { paletteOpen = true }, colors,
+                        if (pageSoundEnabled) pageSound else null) { brush, color ->
                         colors = colors.toMutableList().apply { set(brush.ordinal, color) }
                         preferences.edit().putInt("ink_" + brush.name, color).apply()
                     }
@@ -72,6 +83,9 @@ class MainActivity : ComponentActivity() {
                     AppearanceDialog(palette, onSelect = {
                         palette = it
                         preferences.edit().putString("palette", it.name).apply()
+                    }, soundEnabled = pageSoundEnabled, onSoundChange = {
+                        pageSoundEnabled = it
+                        preferences.edit().putBoolean("page_sound", it).apply()
                     }, onDismiss = { paletteOpen = false })
                 }
             }
@@ -81,10 +95,12 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Notebook(
-    store: NoteStore, onAppearance: () -> Unit, colors: List<Int>, onColor: (BrushKind, Int) -> Unit
+    store: NoteStore, onAppearance: () -> Unit, colors: List<Int>, pageSound: PageTurnSound?,
+    onColor: (BrushKind, Int) -> Unit
 ) {
     val notes = remember(store) { mutableStateListOf<Note>().apply { addAll(store.load()) } }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var creating by rememberSaveable { mutableStateOf(false) }
     val note = notes.find { it.id == selected }
     BackHandler(note != null) { selected = null }
 
@@ -99,9 +115,7 @@ private fun Notebook(
         val content = Modifier.widthIn(max = 680.dp).fillMaxWidth()
         if (note == null) {
             Library(notes.sortedByDescending(Note::updated), content, onOpen = { selected = it.id }, onAppearance = onAppearance) {
-                val fresh = Note()
-                save(fresh)
-                selected = fresh.id
+                creating = true
             }
         } else {
             key(note.id) {
@@ -110,7 +124,7 @@ private fun Notebook(
                         val changed = change(current)
                         if (changed !== current) save(changed)
                     }
-                }, onAppearance = onAppearance, colors = colors, onColor = onColor,
+                }, onAppearance = onAppearance, colors = colors, onColor = onColor, pageSound = pageSound,
                     back = { selected = null }, delete = {
                     store.delete(note.id)
                     notes.removeAll { it.id == note.id }
@@ -118,6 +132,14 @@ private fun Notebook(
                 })
             }
         }
+    }
+    if (creating) {
+        PaperDialog(selected = null, onSelect = { type ->
+            val fresh = Note(paperType = type)
+            save(fresh)
+            selected = fresh.id
+            creating = false
+        }, onDismiss = { creating = false })
     }
 }
 
@@ -152,13 +174,24 @@ private fun Library(notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Uni
             val label = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(note.updated))
             Card(onClick = { onOpen(note) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(note.displayTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (note.transcript.isNotBlank()) {
-                        Text(note.transcript, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(note.displayTitle, style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (note.transcript.isNotBlank()) {
+                            Text(note.transcript, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(label, style = MaterialTheme.typography.bodySmall)
                     }
-                    Text(label, style = MaterialTheme.typography.bodySmall)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(painterResource(note.paperType.icon), contentDescription = note.paperType.title,
+                            tint = MaterialTheme.colorScheme.primary)
+                        val filled = note.filledPageCount
+                        Text(if (filled == 1) "1 página" else "$filled páginas",
+                            style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }
@@ -168,7 +201,8 @@ private fun Library(notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Uni
 @Composable
 private fun NoteEditor(
     note: Note, modifier: Modifier, update: ((Note) -> Note) -> Unit, onAppearance: () -> Unit,
-    colors: List<Int>, onColor: (BrushKind, Int) -> Unit, back: () -> Unit, delete: () -> Unit
+    colors: List<Int>, onColor: (BrushKind, Int) -> Unit, pageSound: PageTurnSound?,
+    back: () -> Unit, delete: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -183,15 +217,27 @@ private fun NoteEditor(
     val beforeErasure = remember { mutableStateMapOf<Int, List<PenStroke>>() }
     val brushWidth = widths[kind.ordinal]
     var deleting by rememberSaveable { mutableStateOf(false) }
+    var paperOpen by rememberSaveable { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    val pager = rememberPagerState {
-        note.pages.size + 1
+    val pager = rememberPagerState { note.pages.size + 1 }
+    LaunchedEffect(pager, pageSound) {
+        if (pageSound == null) return@LaunchedEffect
+        var previous = pager.settledPage
+        snapshotFlow { pager.settledPage }.collect { page ->
+            if (page != previous) {
+                pageSound.play(forward = page > previous)
+                previous = page
+            }
+        }
     }
     Column(modifier.fillMaxHeight().padding(horizontal = 8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = back) { Text("‹  Notas") }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { paperOpen = true }) {
+                    Icon(painterResource(note.paperType.icon), contentDescription = "Tipo de papel")
+                }
                 PaletteButton(onAppearance)
                 TextButton(onClick = { deleting = true }) { Text("Excluir") }
             }
@@ -296,6 +342,7 @@ private fun NoteEditor(
                     beyondViewportPageCount = 1
                 ) { index ->
                     Paper(
+                        paperType = note.paperType,
                         strokes = note.pages.getOrNull(index).orEmpty(),
                         weight = brushWidth,
                         kind = kind,
@@ -338,6 +385,12 @@ private fun NoteEditor(
 
     }
 
+    if (paperOpen) {
+        PaperDialog(note.paperType, onSelect = { type ->
+            update { if (it.paperType == type) it else it.copy(paperType = type) }
+            paperOpen = false
+        }, onDismiss = { paperOpen = false })
+    }
     if (deleting) {
         AlertDialog(onDismissRequest = { deleting = false }, title = { Text("Excluir nota?") },
             text = { Text("A escrita e o texto desta nota serão apagados.") },

@@ -20,7 +20,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path as GuidePath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -42,12 +45,12 @@ import androidx.compose.ui.unit.dp
 
 internal const val PaperAspectRatio = 0.68f
 
-private val PaperWhite = Color(0xFFFAF8EF)
 internal val InkBlack = Color(0xFF232321)
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun Paper(
+    paperType: PaperType,
     strokes: List<PenStroke>,
     weight: Float,
     kind: BrushKind,
@@ -98,7 +101,8 @@ internal fun Paper(
     }
 
     Canvas(
-        modifier.clip(shape).background(PaperWhite)
+        modifier.clip(shape).background(paperType.color)
+            .paperGuides(paperType)
             .border(1.dp, Color(0xFFDAD5C7), shape)
             .onSizeChanged {
                 val newWidth = it.width.coerceAtLeast(1)
@@ -157,12 +161,6 @@ internal fun Paper(
                 }
             }
     ) {
-        val spacing = size.width / 14f
-        for (line in 1 until (size.height / spacing).toInt() + 1) {
-            val y = line * spacing
-            drawLine(Color(0xFFE8E3D7), Offset(13.dp.toPx(), y),
-                Offset(size.width - 13.dp.toPx(), y), 1.dp.toPx())
-        }
         val pixelSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
         val image = cache.update(strokes, pixelSize, density)
         val eraserPoint = if (erasing) active.lastOrNull() else null
@@ -363,5 +361,33 @@ private class InkCache(private val brush: InkBrush) {
             previous = strokes
         }
         return image
+    }
+}
+private fun Modifier.paperGuides(type: PaperType): Modifier {
+    if (type == PaperType.BLANK) return this
+    return drawWithCache {
+        val guides = GuidePath()
+        val width = size.width
+        val color = if (type == PaperType.LINED) Color(0xFFE8E3D7) else Color(0xFFCFC8B9)
+
+        if (width > 0f && type == PaperType.LINED) {
+            val spacing = width / 14f
+            val margin = 13.dp.toPx().coerceAtMost(width / 2f)
+            for (row in 1..(size.height / spacing).toInt()) {
+                val y = row * spacing
+                guides.addRect(Rect(margin, y, width - margin, y + 1.dp.toPx()))
+            }
+        } else if (width > 0f) {
+            val spacing = width / 21f
+            val radius = 0.8.dp.toPx()
+            for (row in 1..(size.height / spacing).toInt()) {
+                for (column in 1..20) {
+                    val x = column * spacing
+                    val y = row * spacing
+                    guides.addOval(Rect(x - radius, y - radius, x + radius, y + radius))
+                }
+            }
+        }
+        onDrawBehind { drawPath(guides, color) }
     }
 }
