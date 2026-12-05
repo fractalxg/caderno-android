@@ -46,4 +46,8 @@ git tag -a v1.0.0 -m "Caderno v1.0.0"
 git push origin v1.0.0
 ```
 
-O GitHub Actions compila o APK, valida sua assinatura e anexa o arquivo à release dessa tag. O APK usa a assinatura de depuração do runner. Para trocar uma instalação assinada com outra chave, exporte ou preserve suas anotações por conta própria antes de desinstalar: as notas ficam no armazenamento local do app.
+O GitHub Actions compila o APK de produção, assina com a chave permanente do Caderno e só publica quando o certificado confere. Os segredos `CADERNO_KEYSTORE_B64` e `CADERNO_STORE_PASSWORD` ficam no GitHub Actions.
+
+A assinatura permanente começa na v1.8.1 e permite instalar as versões seguintes sobre a anterior, preservando as notas. Se o Android rejeitar a atualização de um APK antigo de depuração, preserve suas notas antes de remover a instalação antiga. Desinstalar o app apaga os dados locais.
+
+O certificado de produção tem SHA-256 `4d660dd13242a6774aa81d12c87e90a3defce9f9eb9c02d733e2ac95309a2092`.

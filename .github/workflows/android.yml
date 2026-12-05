@@ -31,12 +31,31 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platforms;android-37.0 build-tools;36.0.0'
-      - name: Compilar e verificar o APK
+      - name: Compilar APK de produção
+        run: ./gradlew --no-daemon --stacktrace :app:assembleRelease
+      - name: Assinar APK e verificar certificado
+        env:
+          CADERNO_KEYSTORE_B64: ${{ secrets.CADERNO_KEYSTORE_B64 }}
+          CADERNO_STORE_PASSWORD: ${{ secrets.CADERNO_STORE_PASSWORD }}
         run: |
-          ./gradlew --no-daemon --stacktrace :app:assembleDebug
+          set -euo pipefail
+          : "${CADERNO_KEYSTORE_B64:?Configure o keystore no GitHub Actions}"
+          : "${CADERNO_STORE_PASSWORD:?Configure a senha no GitHub Actions}"
+          umask 077
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/caderno-signing.XXXXXX")"
+          trap 'rm -f -- "$signing_dir/release.p12" "$signing_dir/aligned.apk"; rmdir -- "$signing_dir"' EXIT
+          keystore="$signing_dir/release.p12"
+          printf '%s' "$CADERNO_KEYSTORE_B64" | base64 --decode > "$keystore"
           apk="caderno-${APP_VERSION}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$signing_dir/aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-type PKCS12 --ks-key-alias caderno-release \
+            --ks-pass env:CADERNO_STORE_PASSWORD --out "$apk" "$signing_dir/aligned.apk"
+          verification="$("$tools/apksigner" verify --verbose --print-certs "$apk")"
+          printf '%s\n' "$verification"
+          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$verification")"
+          expected="4d660dd13242a6774aa81d12c87e90a3defce9f9eb9c02d733e2ac95309a2092"
+          [[ "$actual" == "$expected" ]] || { echo "Certificado de release inesperado." >&2; exit 1; }
       - name: Publicar no GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
