@@ -173,6 +173,7 @@ private fun WebSourcePreview(
                         modifier = Modifier.matchParentSize().clipToBounds(),
                         factory = { context ->
                             WebView(context).apply {
+                                settings.useWideViewPort = true
                                 settings.allowFileAccess = false
                                 settings.allowContentAccess = false
                                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -192,6 +193,7 @@ private fun WebSourcePreview(
                                     override fun onPageFinished(view: WebView, url: String) {
                                         loading = false
                                         loaded = error == null && Uri.parse(url).isWebSource()
+                                        view.adjustColmiGallery()
                                     }
 
                                     override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
@@ -209,6 +211,11 @@ private fun WebSourcePreview(
                                             loading = false
                                             error = "A página retornou um erro (${response.statusCode})."
                                         }
+                                    }
+                                }
+                                addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                                    if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                                        adjustColmiGallery()
                                     }
                                 }
                                 browser = this
@@ -325,4 +332,36 @@ private fun RowScope.SourceOption(icon: Int, label: String) {
     Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(22.dp))
     Spacer(Modifier.width(12.dp))
     Text(label, Modifier.weight(1f))
+}
+private fun WebView.adjustColmiGallery() {
+    val address = Uri.parse(url.orEmpty())
+    if (address.host != "fractalxg.github.io" ||
+        !address.path.orEmpty().startsWith("/colmi-r12-android/") ||
+        width < 1 || height < 1
+    ) return
+
+    // Use the measured WebView height for the gallery's native HTML dialog.
+    val aspect = height.toDouble() / width
+    evaluateJavascript(
+        """
+        (() => {
+          if (!document.getElementById('large-shot') || !document.head) return;
+          const viewport = Math.floor(document.documentElement.clientWidth * $aspect);
+          if (viewport < 100) return;
+          const available = Math.floor(viewport * 0.94);
+          let style = document.getElementById('caderno-gallery-viewport');
+          if (!style) {
+            style = document.createElement('style');
+            style.id = 'caderno-gallery-viewport';
+            document.head.append(style);
+          }
+          style.textContent =
+            '#large-shot[open]{width:min(92vw,760px);max-width:92vw;' +
+            'height:auto;max-height:' + available + 'px !important;overflow:auto;}' +
+            '#large-shot[open] img{display:block;width:auto;height:auto;max-width:100%;' +
+            'max-height:' + Math.max(80, available - 72) + 'px !important;' +
+            'object-fit:contain;margin-inline:auto;}';
+        })();
+        """.trimIndent(), null
+    )
 }
