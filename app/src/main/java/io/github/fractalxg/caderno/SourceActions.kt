@@ -21,10 +21,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -106,11 +106,49 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun WebSourceDialog(onDismiss: () -> Unit, onCapture: (Bitmap, String) -> Unit) {
     var address by rememberSaveable { mutableStateOf("") }
-    var loading by remember { mutableStateOf(false) }
+    var openedAddress by rememberSaveable { mutableStateOf<String?>(null) }
+    var invalid by rememberSaveable { mutableStateOf(false) }
+    val url = openedAddress
+    if (url == null) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            icon = { Icon(painterResource(R.drawable.ic_source_web), contentDescription = null) },
+            title = { Text("Abrir página web") },
+            text = {
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it; invalid = false },
+                    label = { Text("Endereço do site") },
+                    placeholder = { Text("https://exemplo.com") },
+                    supportingText = { if (invalid) Text("Digite um endereço HTTPS válido.") },
+                    singleLine = true,
+                    isError = invalid,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = address.isNotBlank(), onClick = {
+                    val raw = address.trim()
+                    val candidate = if (raw.contains("://")) raw else "https://$raw"
+                    if (Uri.parse(candidate).isWebSource()) openedAddress = candidate else invalid = true
+                }) { Text("Abrir") }
+            },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+        )
+    } else {
+        WebSourcePreview(url, onAddress = { openedAddress = null }, onDismiss, onCapture)
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun WebSourcePreview(
+    url: String, onAddress: () -> Unit, onDismiss: () -> Unit, onCapture: (Bitmap, String) -> Unit
+) {
+    var loading by remember { mutableStateOf(true) }
     var loaded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var browser by remember { mutableStateOf<WebView?>(null) }
@@ -119,84 +157,73 @@ private fun WebSourceDialog(onDismiss: () -> Unit, onCapture: (Bitmap, String) -
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        val focus = LocalFocusManager.current
-        Surface(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.88f)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.88f)
+        ) {
+            Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Página web", style = MaterialTheme.typography.titleLarge)
-                OutlinedTextField(
-                    value = address, onValueChange = { address = it }, label = { Text("Endereço HTTPS") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true
-                )
-                Button(onClick = {
-                    val raw = address.trim()
-                    val candidate = if (raw.contains("://")) raw else "https://$raw"
-                    val uri = Uri.parse(candidate)
-                    if (!uri.isWebSource()) {
-                        error = "Digite um endereço HTTPS válido."
-                    } else {
-                        error = null
-                        loaded = false
-                        loading = true
-                        focus.clearFocus()
-                        browser?.loadUrl(candidate)
-                    }
-                }, enabled = address.isNotBlank() && browser != null) { Text("Abrir") }
-
                 if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
                 else Text("Role até o trecho que quiser colocar na nota.",
                     style = MaterialTheme.typography.bodySmall)
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                AndroidView(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    factory = { context ->
-                        WebView(context).apply {
-                            settings.allowFileAccess = false
-                            settings.allowContentAccess = false
-                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.javaScriptCanOpenWindowsAutomatically = false
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                                    !request.url.isWebSource()
+                Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
+                    AndroidView(
+                        modifier = Modifier.matchParentSize().clipToBounds(),
+                        factory = { context ->
+                            WebView(context).apply {
+                                settings.allowFileAccess = false
+                                settings.allowContentAccess = false
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.javaScriptCanOpenWindowsAutomatically = false
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                                        !request.url.isWebSource()
 
-                                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                                    loaded = false
-                                    loading = true
-                                    error = null
-                                }
-
-                                override fun onPageFinished(view: WebView, url: String) {
-                                    loading = false
-                                    loaded = error == null && Uri.parse(url).isWebSource()
-                                }
-
-                                override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
-                                    if (request.isForMainFrame) {
+                                    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                         loaded = false
+                                        loading = true
+                                        error = null
+                                    }
+
+                                    override fun onPageFinished(view: WebView, url: String) {
                                         loading = false
-                                        error = "Não foi possível abrir a página."
+                                        loaded = error == null && Uri.parse(url).isWebSource()
+                                    }
+
+                                    override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
+                                        if (request.isForMainFrame) {
+                                            loaded = false
+                                            loading = false
+                                            error = "Não foi possível abrir a página."
+                                        }
+                                    }
+
+                                    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest,
+                                                                     response: WebResourceResponse) {
+                                        if (request.isForMainFrame) {
+                                            loaded = false
+                                            loading = false
+                                            error = "A página retornou um erro (${response.statusCode})."
+                                        }
                                     }
                                 }
-
-                                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest,
-                                                                 response: WebResourceResponse) {
-                                    if (request.isForMainFrame) {
-                                        loaded = false
-                                        loading = false
-                                        error = "A página retornou um erro (${response.statusCode})."
-                                    }
-                                }
+                                browser = this
+                                loadUrl(url)
                             }
-                            browser = this
+                        },
+                        onRelease = { view ->
+                            view.stopLoading()
+                            view.destroy()
                         }
-                    },
-                    onRelease = { view ->
-                        view.stopLoading()
-                        view.destroy()
-                    }
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = onAddress, enabled = !capturing) { Text("Editar endereço") }
+                    Spacer(Modifier.weight(1f))
                     TextButton(onClick = onDismiss) { Text("Cancelar") }
                     TextButton(enabled = loaded && !capturing, onClick = {
                         val view = browser ?: return@TextButton
