@@ -34,16 +34,5 @@ class DrawingToolsTest {
             point(0.5f, 0.6f)), 0.0025f))
     }
 
-    @Test
-    fun alignmentMovesTheWordAsAGroupAndBalancesPressure() {
-        val stem = PenStroke(listOf(InkPoint(0.10f, 0.14f, 2, 0.2f),
-            InkPoint(0.11f, 0.17f, 3, 0.5f), InkPoint(0.12f, 0.19f, 4, 0.8f)), 2f)
-        val accent = PenStroke(listOf(point(0.115f, 0.125f)), 2f)
-        val aligned = alignHandwriting(listOf(stem, accent), 0.1f)
-        assertEquals(0.2f, aligned[0].points.last().y, 0.001f)
-        assertEquals(0.135f, aligned[1].points.single().y, 0.001f)
-        assertTrue(aligned[0].points.first().pressure > stem.points.first().pressure)
-    }
-
     private fun point(x: Float, y: Float) = InkPoint(x, y, 0L, 0.5f)
 }

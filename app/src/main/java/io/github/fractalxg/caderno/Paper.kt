@@ -60,8 +60,7 @@ internal fun Paper(
     inkColor: Int,
     smoothing: Float,
     eraserSelected: Boolean,
-    onStroke: (PenStroke, Boolean) -> Unit,
-    onStrokeBegin: () -> Unit,
+    onStroke: (PenStroke) -> Unit,
     onErase: (List<Offset>, Float, Float) -> Unit,
     onRubMotion: (Float, Float, Long) -> Unit,
     onRubEnd: () -> Unit,
@@ -167,8 +166,6 @@ internal fun Paper(
                                 val start = active.first()
                                 rubAudioInput.begin(start.x * width / paperDensity,
                                     start.y * width / paperDensity, start.time)
-                            } else {
-                                onStrokeBegin()
                             }
                             disallow(true)
                         }
@@ -199,7 +196,7 @@ internal fun Paper(
                                 } else {
                                     val geometry = shapePreview
                                     onStroke(PenStroke(geometry ?: points, weight, kind, inkColor,
-                                        smoothing = if (geometry == null) smoothing else 0f), geometry != null)
+                                        smoothing = if (geometry == null) smoothing else 0f))
                                 }
                             }
                             active.clear()

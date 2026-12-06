@@ -11,8 +11,6 @@ import android.util.Log
 import kotlin.math.abs
 
 internal class PageTurnSound(context: Context) : AutoCloseable {
-    enum class Playback { STARTED, MUTED, FAILED }
-
     private val audio = context.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private val attributes = AudioAttributes.Builder()
@@ -78,15 +76,6 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
         if (active == null || finishing) begin()
         finishing = true
         syncPlayback()
-    }
-
-    fun test(): Playback {
-        if (isMuted()) return Playback.MUTED
-        begin()
-        if (active == null) return Playback.FAILED
-        finishing = true
-        syncPlayback()
-        return Playback.STARTED
     }
 
     private fun begin() {

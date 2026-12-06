@@ -9,10 +9,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -65,10 +62,9 @@ internal enum class AppPalette(val title: String, val accent: Color, val tint: C
 @Composable
 internal fun AppearanceDialog(
     selected: AppPalette, onSelect: (AppPalette) -> Unit, soundEnabled: Boolean,
-    onSoundChange: (Boolean) -> Unit, onTestSound: () -> PageTurnSound.Playback,
+    onSoundChange: (Boolean) -> Unit,
     eraserSoundEnabled: Boolean, onEraserSoundChange: (Boolean) -> Unit, onDismiss: () -> Unit
 ) {
-    var soundMessage by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Aparência") },
@@ -76,21 +72,7 @@ internal fun AppearanceDialog(
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Som de página", Modifier.weight(1f))
-                    Switch(checked = soundEnabled, onCheckedChange = {
-                        soundMessage = ""
-                        onSoundChange(it)
-                    })
-                }
-                TextButton(enabled = soundEnabled, onClick = {
-                    soundMessage = when (onTestSound()) {
-                        PageTurnSound.Playback.STARTED -> "Use o volume de mídia para ajustar o som."
-                        PageTurnSound.Playback.MUTED -> "Aumente o volume de mídia e teste de novo."
-                        PageTurnSound.Playback.FAILED -> "O som não pôde ser reproduzido. Tente novamente."
-                    }
-                }) { Text("Testar som") }
-                if (soundMessage.isNotEmpty()) {
-                    Text(soundMessage, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = soundEnabled, onCheckedChange = onSoundChange)
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Som da borracha", Modifier.weight(1f))
