@@ -84,7 +84,6 @@ internal fun AppearanceDialog(
                 TextButton(enabled = soundEnabled, onClick = {
                     soundMessage = when (onTestSound()) {
                         PageTurnSound.Playback.STARTED -> "Use o volume de mídia para ajustar o som."
-                        PageTurnSound.Playback.LOADING -> "Preparando o som de teste…"
                         PageTurnSound.Playback.MUTED -> "Aumente o volume de mídia e teste de novo."
                         PageTurnSound.Playback.FAILED -> "O som não pôde ser reproduzido. Tente novamente."
                     }

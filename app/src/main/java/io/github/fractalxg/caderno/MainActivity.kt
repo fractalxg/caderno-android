@@ -18,9 +18,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.DateFormat
 import java.util.Date
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 
@@ -97,7 +104,7 @@ class MainActivity : ComponentActivity() {
                         pageSoundEnabled = it
                         if (!it) pageSound.stop()
                         preferences.edit().putBoolean("page_sound", it).apply()
-                    }, onTestSound = { pageSound.play(forward = true) }, eraserSoundEnabled = eraserSoundEnabled,
+                    }, onTestSound = { pageSound.test() }, eraserSoundEnabled = eraserSoundEnabled,
                     onEraserSoundChange = {
                         eraserSoundEnabled = it
                         if (!it) eraserSound.stop()
@@ -237,14 +244,23 @@ private fun NoteEditor(
     var status by remember { mutableStateOf("") }
     val pager = rememberPagerState { note.pages.size + 1 }
     DisposableEffect(eraserSound) { onDispose { eraserSound?.stop() } }
-    LaunchedEffect(pager, pageSound) {
-        if (pageSound == null) return@LaunchedEffect
-        var previous = pager.settledPage
-        snapshotFlow { pager.settledPage }.collect { page ->
-            if (page != previous) {
-                pageSound.play(forward = page > previous)
-                previous = page
+    LaunchedEffect(pager, pageSound, transcriptOpen) {
+        if (pageSound == null || transcriptOpen) return@LaunchedEffect
+        val motion = PageTurnMotion(pager.settledPage)
+        try {
+            snapshotFlow {
+                TurnPosition(pager.currentPage, pager.currentPageOffsetFraction,
+                    pager.isScrollInProgress, pager.settledPage)
+            }.collect { frame ->
+                when (val update = motion.update(frame.page, frame.offset, frame.scrolling, frame.settledPage)) {
+                    is PageTurnMotion.Update.Motion -> pageSound.move(update.distance)
+                    PageTurnMotion.Update.Complete -> pageSound.finish()
+                    PageTurnMotion.Update.Cancel -> pageSound.stop()
+                    null -> Unit
+                }
             }
+        } finally {
+            pageSound.stop()
         }
     }
     Column(modifier.fillMaxHeight().padding(horizontal = 8.dp)) {
@@ -354,7 +370,8 @@ private fun NoteEditor(
                 ActiveTool(kind, eraseMode, inkColor) { colorOpen = true }
                 HorizontalPager(
                     state = pager,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(PaperAspectRatio).clipToBounds(),
+                    modifier = Modifier.fillMaxWidth().aspectRatio(PaperAspectRatio).clipToBounds()
+                        .pageSoundOnTouch(pager, pageSound),
                     pageSpacing = 12.dp,
                     beyondViewportPageCount = 1
                 ) { index ->
@@ -515,3 +532,33 @@ private fun toolColors() = IconButtonDefaults.filledTonalIconToggleButtonColors(
     checkedContainerColor = MaterialTheme.colorScheme.primary,
     checkedContentColor = MaterialTheme.colorScheme.onPrimary
 )
+private data class TurnPosition(val page: Int, val offset: Float, val scrolling: Boolean, val settledPage: Int)
+private fun Modifier.pageSoundOnTouch(pager: PagerState, sound: PageTurnSound?): Modifier {
+    if (sound == null) return this
+    return pointerInput(pager, sound) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (down.type != PointerType.Touch || pager.isScrollInProgress) return@awaitEachGesture
+            val originPage = pager.settledPage
+            var started = false
+            var vertical = false
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val finger = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (finger.pressed && !started && !vertical && !pager.isScrollInProgress) {
+                    val movement = finger.position - down.position
+                    val x = abs(movement.x)
+                    val y = abs(movement.y)
+                    val hasPage = if (movement.x < 0) originPage + 1 < pager.pageCount else originPage > 0
+                    if (x >= 1.dp.toPx() && x > y && hasPage) {
+                        sound.move(0.012f)
+                        started = true
+                    } else if (y >= 3.dp.toPx() && y > x) {
+                        vertical = true
+                    }
+                }
+            } while (finger.pressed)
+            if (started && !pager.isScrollInProgress && pager.settledPage == originPage) sound.stop()
+        }
+    }
+}
