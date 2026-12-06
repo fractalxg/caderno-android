@@ -10,7 +10,7 @@ class PageTurnMotionTest {
         val motion = PageTurnMotion(0)
         motion.update(0, 0.45f, true, 0)
         val next = motion.update(1, -0.45f, true, 0) as PageTurnMotion.Update.Motion
-        assertEquals(0.10f, next.distance, 0.001f)
+        assertEquals(0.55f, next.progress, 0.001f)
         assertNull(motion.update(1, -0.45f, true, 0))
         assertEquals(PageTurnMotion.Update.Complete, motion.update(1, 0f, false, 1))
         assertNull(motion.update(1, 0f, false, 1))
@@ -20,8 +20,24 @@ class PageTurnMotionTest {
     fun dragBackToTheOriginalPageCancelsTheSound() {
         val motion = PageTurnMotion(1)
         motion.update(1, -0.35f, true, 1)
-        motion.update(1, -0.1f, true, 1)
+        assertEquals(PageTurnMotion.Update.Retreat, motion.update(1, -0.1f, true, 1))
         assertEquals(PageTurnMotion.Update.Cancel, motion.update(1, 0f, false, 1))
+    }
+
+    @Test
+    fun shortDragsOnlyUnlockTheStartOfTheSound() {
+        val motion = PageTurnMotion(0)
+        val start = motion.update(0, 0.12f, true, 0) as PageTurnMotion.Update.Motion
+        assertEquals(43, dragAudioLimit(340, start.progress))
+        assertEquals(PageTurnMotion.Update.Retreat, motion.update(0, 0.06f, true, 0))
+        val repeated = motion.update(0, 0.12f, true, 0) as PageTurnMotion.Update.Motion
+        assertEquals(dragAudioLimit(340, start.progress), dragAudioLimit(340, repeated.progress))
+        assertEquals(PageTurnMotion.Update.Cancel, motion.update(0, 0f, false, 0))
+    }
+
+    @Test
+    fun incompleteTurnKeepsTheEndOfTheClipReserved() {
+        assertEquals(226, dragAudioLimit(340, 1f))
     }
 
     @Test

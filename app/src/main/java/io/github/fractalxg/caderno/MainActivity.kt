@@ -253,7 +253,8 @@ private fun NoteEditor(
                     pager.isScrollInProgress, pager.settledPage)
             }.collect { frame ->
                 when (val update = motion.update(frame.page, frame.offset, frame.scrolling, frame.settledPage)) {
-                    is PageTurnMotion.Update.Motion -> pageSound.move(update.distance)
+                    is PageTurnMotion.Update.Motion -> pageSound.move(update.progress)
+                    PageTurnMotion.Update.Retreat -> pageSound.pauseDrag()
                     PageTurnMotion.Update.Complete -> pageSound.finish()
                     PageTurnMotion.Update.Cancel -> pageSound.stop()
                     null -> Unit

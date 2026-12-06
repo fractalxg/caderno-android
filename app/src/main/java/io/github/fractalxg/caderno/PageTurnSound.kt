@@ -26,7 +26,7 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
     private var previous: MediaPlayer? = null
     private var rewinding = false
     private var finishing = false
-    private var travel = 0f
+    private var progress = 0f
     private var lastMotion = 0L
     private val tick = Runnable { syncPlayback() }
 
@@ -54,13 +54,19 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
         }
     }
 
-    fun move(distance: Float) {
-        if (distance < 0.002f || isMuted()) return
+    fun move(pageProgress: Float) {
+        if (pageProgress < 0.002f || isMuted()) return
         if (active == null || finishing) begin()
         if (active == null) return
 
-        travel = (travel + distance).coerceAtMost(0.92f)
+        progress = pageProgress.coerceIn(0f, 1f)
         lastMotion = SystemClock.uptimeMillis()
+        syncPlayback()
+    }
+
+    fun pauseDrag() {
+        if (finishing) return
+        lastMotion = 0L
         syncPlayback()
     }
 
@@ -98,20 +104,23 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
         val player = active ?: return
         if (rewinding) return
         if (finishing) {
+            player.setVolume(0.92f, 0.92f)
             if (!player.isPlaying) player.start()
             return
         }
 
         val moving = SystemClock.uptimeMillis() - lastMotion < 72
         val duration = player.duration
-        // Preserve the final part of the recording until the page actually settles.
-        val limit = (duration * travel + 30).toInt().coerceAtMost((duration - 38).coerceAtLeast(0))
+        val limit = dragAudioLimit(duration, progress)
         val shouldPlay = moving && player.currentPosition < limit
         if (shouldPlay) {
-            if (!player.isPlaying) player.start()
-            handler.postDelayed(tick, 16)
-        } else if (player.isPlaying) {
-            player.pause()
+            if (!player.isPlaying) {
+                player.setVolume(0.92f, 0.92f)
+                player.start()
+            }
+            handler.postDelayed(tick, 12)
+        } else {
+            silence(player)
         }
     }
 
@@ -120,12 +129,17 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
 
     fun stop() {
         handler.removeCallbacks(tick)
-        active?.let { if (it.isPlaying) it.pause() }
+        active?.let(::silence)
         active = null
         rewinding = false
         finishing = false
-        travel = 0f
+        progress = 0f
         lastMotion = 0L
+    }
+
+    private fun silence(player: MediaPlayer) {
+        player.setVolume(0f, 0f)
+        if (player.isPlaying) player.pause()
     }
 
     override fun close() {
@@ -134,6 +148,10 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
         clips.clear()
     }
 }
+
+// Keep at least the last third inaudible until another page settles.
+internal fun dragAudioLimit(duration: Int, progress: Float): Int =
+    minOf((duration * progress.coerceIn(0f, 1f) * 0.62f).toInt() + 18, duration * 2 / 3)
 
 internal class PageTurnMotion(initialPage: Int) {
     private var settled = initialPage
@@ -153,15 +171,17 @@ internal class PageTurnMotion(initialPage: Int) {
             return result
         }
         val current = page + offset
-        val distance = abs(current - position)
-        if (distance < 0.002f) return null
+        if (abs(current - position) < 0.002f) return null
+        val displacement = abs(current - settled)
+        val receding = displacement <= abs(position - settled)
         position = current
         tracking = true
-        return Update.Motion(distance)
+        return if (receding) Update.Retreat else Update.Motion(displacement)
     }
 
     sealed interface Update {
-        data class Motion(val distance: Float) : Update
+        data class Motion(val progress: Float) : Update
+        data object Retreat : Update
         data object Complete : Update
         data object Cancel : Update
     }
