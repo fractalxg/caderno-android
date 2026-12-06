@@ -57,6 +57,7 @@ internal fun Paper(
     weight: Float,
     kind: BrushKind,
     inkColor: Int,
+    smoothing: Float,
     eraserSelected: Boolean,
     onStroke: (PenStroke) -> Unit,
     onErase: (List<Offset>, Float, Float) -> Unit,
@@ -74,6 +75,7 @@ internal fun Paper(
     val paperDensity = LocalDensity.current.density
     val eraserRadius = with(LocalDensity.current) { RubRadiusDp.dp.toPx() }
     val rub = remember { EraserGesture() }
+    val rubAudioInput = remember { EraserAudioInput() }
     val rubStep = RubStepDp * paperDensity / width
     var rubVersion by remember { mutableIntStateOf(0) }
     val brush = remember { InkBrush() }
@@ -138,6 +140,11 @@ internal fun Paper(
                             erasing = eraserSelected || event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
                             pointer = event.getPointerId(index)
                             append(event, index)
+                            if (erasing) {
+                                val start = active.first()
+                                rubAudioInput.begin(start.x * width / paperDensity,
+                                    start.y * width / paperDensity, start.time)
+                            }
                             disallow(true)
                         }
                         true
@@ -145,13 +152,14 @@ internal fun Paper(
                     MotionEvent.ACTION_MOVE -> {
                         val current = event.findPointerIndex(pointer)
                         if (current >= 0) {
-                            val from = if (erasing) active.lastOrNull() else null
                             repeat(event.historySize) { append(event, current, it) }
                             append(event, current)
-                            if (from != null) {
-                                val to = active.last()
-                                onRubMotion((to.x - from.x) * width / paperDensity,
-                                    (to.y - from.y) * width / paperDensity, to.time - from.time)
+                            if (erasing) {
+                                val point = active.last()
+                                rubAudioInput.move(point.x * width / paperDensity,
+                                    point.y * width / paperDensity, point.time)?.let {
+                                    onRubMotion(it.dx, it.dy, it.elapsedMs)
+                                }
                             }
                         }
                         true
@@ -163,7 +171,7 @@ internal fun Paper(
                                 val points = active.toList()
                                 if (erasing) {
                                     if (rub.stamps.isNotEmpty()) onErase(rub.stamps.toList(), eraserRadius / width, paperDensity / width)
-                                } else onStroke(PenStroke(points, weight, kind, inkColor))
+                                } else onStroke(PenStroke(points, weight, kind, inkColor, smoothing = smoothing))
                             }
                             active.clear()
                             rub.clear()
@@ -209,7 +217,7 @@ internal fun Paper(
             drawCircle(InkBlack, eraserRadius, center, style = Stroke(1.dp.toPx()))
         } else {
             image?.let { drawImage(it, dstSize = pixelSize) }
-            drawIntoCanvas { brush.draw(it.nativeCanvas, active, size.width, density, weight, kind, inkColor) }
+            drawIntoCanvas { brush.draw(it.nativeCanvas, active, size.width, density, weight, kind, inkColor, smoothing = smoothing) }
         }
     }
 }
@@ -240,10 +248,10 @@ internal class InkBrush {
     private var graphiteFilter: PorterDuffColorFilter? = null
 
     fun draw(target: NativeCanvas, points: List<InkPoint>, scale: Float, density: Float,
-             weight: Float, kind: BrushKind, color: Int, opacity: Float = 1f) {
+             weight: Float, kind: BrushKind, color: Int, opacity: Float = 1f, smoothing: Float = 1f) {
         if (points.isEmpty()) return
         val baseWidth = weight * density
-        val first = sample(points, 0, scale, density)
+        val first = sample(points, 0, scale, density, smoothing)
         val flat = kind == BrushKind.HIGHLIGHTER
         paint.color = color
         paint.maskFilter = if (opacity < 1f) BlurMaskFilter(0.8f * density, BlurMaskFilter.Blur.NORMAL) else null
@@ -271,14 +279,14 @@ internal class InkBrush {
 
         paint.style = Paint.Style.STROKE
         var previous = first
-        var current = sample(points, 1, scale, density)
+        var current = sample(points, 1, scale, density, smoothing)
         var start = Offset(first.x, first.y)
         path.rewind()
         path.moveTo(start.x, start.y)
         for (index in 1 until points.lastIndex) {
-            val next = sample(points, index + 1, scale, density)
-            val before = join(current, previous, 3f * density)
-            val after = join(current, next, 3f * density)
+            val next = sample(points, index + 1, scale, density, smoothing)
+            val before = join(current, previous, 3f * density * smoothing)
+            val after = join(current, next, 3f * density * smoothing)
 
             if (!flat) {
                 path.rewind()
@@ -313,18 +321,19 @@ internal class InkBrush {
         BrushKind.HIGHLIGHTER -> 94
     }
 
-    private fun sample(points: List<InkPoint>, index: Int, scale: Float, density: Float): BrushPoint {
+    private fun sample(points: List<InkPoint>, index: Int, scale: Float, density: Float, smoothing: Float): BrushPoint {
         val raw = points[index]
         val x = raw.x * scale
         val y = raw.y * scale
         if (index == 0 || index == points.lastIndex) return BrushPoint(x, y, raw.pressure)
         val before = points[index - 1]
         val after = points[index + 1]
-        val dx = ((before.x + after.x) * scale - 2f * x) * 0.22f
-        val dy = ((before.y + after.y) * scale - 2f * y) * 0.22f
+        val dx = ((before.x + after.x) * scale - 2f * x) * (0.22f * smoothing)
+        val dy = ((before.y + after.y) * scale - 2f * y) * (0.22f * smoothing)
         val distance = sqrt(dx * dx + dy * dy)
         // Keep corners, accents and stroke endings close to the recorded handwriting.
-        val fraction = if (distance > 1.25f * density) 1.25f * density / distance else 1f
+        val maximum = 1.25f * density * smoothing
+        val fraction = if (distance > maximum) maximum / distance else 1f
         return BrushPoint(x + dx * fraction, y + dy * fraction,
             (before.pressure + 2f * raw.pressure + after.pressure) / 4f)
     }
@@ -381,7 +390,7 @@ private class InkCache(private val brush: InkBrush) {
             val target = checkNotNull(canvas)
             for (index in (if (appendOnly) previous.size else 0) until strokes.size) {
                 val stroke = strokes[index]
-                brush.draw(target, stroke.points, size.width.toFloat(), density, stroke.weight, stroke.kind, stroke.color, stroke.opacity)
+                brush.draw(target, stroke.points, size.width.toFloat(), density, stroke.weight, stroke.kind, stroke.color, stroke.opacity, stroke.smoothing)
             }
             previous = strokes
         }

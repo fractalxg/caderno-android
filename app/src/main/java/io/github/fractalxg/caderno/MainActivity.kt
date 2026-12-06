@@ -240,6 +240,8 @@ private fun NoteEditor(
     val inkColor = colors[kind.ordinal]
     val beforeErasure = remember { mutableStateMapOf<Int, List<PenStroke>>() }
     val brushWidth = widths[kind.ordinal]
+    var smoothingByTool by rememberSaveable { mutableStateOf(FloatArray(BrushKind.entries.size) { 1f }) }
+    val smoothing = smoothingByTool[kind.ordinal]
     var deleting by rememberSaveable { mutableStateOf(false) }
     var paperOpen by rememberSaveable { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -333,7 +335,7 @@ private fun NoteEditor(
                         DropdownMenu(expanded = thicknessOpen, onDismissRequest = { thicknessOpen = false }) {
                             Column(Modifier.width(240.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
                                 Text("Espessura · " + kind.title, style = MaterialTheme.typography.titleSmall)
-                                BrushPreview(kind, brushWidth, inkColor)
+                                BrushPreview(kind, brushWidth, inkColor, smoothing)
                                 Slider(
                                     value = brushWidth,
                                     onValueChange = { value ->
@@ -342,6 +344,17 @@ private fun NoteEditor(
                                     valueRange = kind.widths,
                                     modifier = Modifier.fillMaxWidth().semantics {
                                         contentDescription = "Espessura da ponta"
+                                    }
+                                )
+                                Text("Suavização do traço", style = MaterialTheme.typography.titleSmall)
+                                Slider(
+                                    value = smoothing,
+                                    onValueChange = { value ->
+                                        smoothingByTool = smoothingByTool.copyOf().also { it[kind.ordinal] = value }
+                                    },
+                                    valueRange = 0f..2f,
+                                    modifier = Modifier.fillMaxWidth().semantics {
+                                        contentDescription = "Suavização do traço"
                                     }
                                 )
                             }
@@ -385,6 +398,7 @@ private fun NoteEditor(
                         weight = brushWidth,
                         kind = kind,
                         inkColor = inkColor,
+                        smoothing = smoothing,
                         eraserSelected = eraseMode,
                         modifier = Modifier.fillMaxSize(),
                         enabled = !pager.isScrollInProgress && index == pager.settledPage,
@@ -471,7 +485,7 @@ private val BrushKind.icon: Int get() = when (this) {
 }
 
 @Composable
-private fun BrushPreview(kind: BrushKind, width: Float, inkColor: Int) {
+private fun BrushPreview(kind: BrushKind, width: Float, inkColor: Int, smoothing: Float) {
     val brush = remember { InkBrush() }
     val paper = Color(0xFFFAF8EF)
     Surface(shape = RoundedCornerShape(12.dp), color = paper, modifier = Modifier.padding(top = 8.dp)) {
@@ -483,13 +497,16 @@ private fun BrushPreview(kind: BrushKind, width: Float, inkColor: Int) {
             val tip = InkPoint(0.16f, y, 0, 0.58f)
             val sample = listOf(
                 InkPoint(0.34f, y + 0.025f, 0, 0.4f),
+                InkPoint(0.43f, y - 0.015f, 10, 0.5f),
+                InkPoint(0.46f, y + 0.006f, 13, 0.56f),
                 InkPoint(0.49f, y - 0.025f, 15, 0.6f),
+                InkPoint(0.52f, y - 0.008f, 19, 0.63f),
                 InkPoint(0.64f, y + 0.025f, 30, 0.8f),
                 InkPoint(0.83f, y - 0.018f, 45, 0.65f)
             )
             drawIntoCanvas {
                 brush.draw(it.nativeCanvas, listOf(tip), scale, density, width, kind, inkColor)
-                brush.draw(it.nativeCanvas, sample, scale, density, width, kind, inkColor)
+                brush.draw(it.nativeCanvas, sample, scale, density, width, kind, inkColor, smoothing = smoothing)
             }
         }
     }

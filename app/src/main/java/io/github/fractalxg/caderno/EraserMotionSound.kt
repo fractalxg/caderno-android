@@ -117,3 +117,32 @@ internal class EraserSoundGesture {
         legDistance = 0f
     }
 }
+internal class EraserAudioInput {
+    data class Delta(val dx: Float, val dy: Float, val elapsedMs: Long)
+
+    private var x = 0f
+    private var y = 0f
+    private var time = 0L
+    private var moving = false
+
+    fun begin(x: Float, y: Float, time: Long) {
+        this.x = x
+        this.y = y
+        this.time = time
+        moving = false
+    }
+
+    fun move(x: Float, y: Float, time: Long): Delta? {
+        val dx = x - this.x
+        val dy = y - this.y
+        // Reject digitizer jitter by measuring net travel from contact or the last audible sample.
+        val threshold = if (moving && time - this.time <= 72L) 1.1f else 2.4f
+        if (dx * dx + dy * dy < threshold * threshold) return null
+        val delta = Delta(dx, dy, time - this.time)
+        this.x = x
+        this.y = y
+        this.time = time
+        moving = true
+        return delta
+    }
+}

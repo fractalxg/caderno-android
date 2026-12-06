@@ -9,7 +9,7 @@ import java.util.concurrent.Executors
 
 internal data class InkPoint(val x: Float, val y: Float, val time: Long, val pressure: Float)
 internal data class PenStroke(
-    val points: List<InkPoint>, val weight: Float, val kind: BrushKind = BrushKind.PEN, val color: Int = kind.defaultColor, val opacity: Float = 1f
+    val points: List<InkPoint>, val weight: Float, val kind: BrushKind = BrushKind.PEN, val color: Int = kind.defaultColor, val opacity: Float = 1f, val smoothing: Float = 1f
 )
 
 internal data class Note(
@@ -118,7 +118,8 @@ private fun readStrokes(strokes: JSONArray): List<PenStroke> = List(strokes.leng
             point.getLong(2), point.getDouble(3).toFloat())
     }, stroke.getDouble("weight").toFloat(),
         kind, stroke.optInt("color", kind.defaultColor),
-        stroke.optDouble("opacity", 1.0).toFloat().takeIf { it in 0f..1f } ?: 1f)
+        stroke.optDouble("opacity", 1.0).toFloat().takeIf { it in 0f..1f } ?: 1f,
+        stroke.optDouble("smoothing", 1.0).toFloat().takeIf { it in 0f..2f } ?: 1f)
 }
 
 private fun encode(note: Note): String {
@@ -131,7 +132,8 @@ private fun encode(note: Note): String {
                 points.put(JSONArray().put(it.x.toDouble()).put(it.y.toDouble())
                     .put(it.time).put(it.pressure.toDouble()))
             }
-            strokes.put(JSONObject().put("weight", stroke.weight.toDouble()).put("points", points).put("kind", stroke.kind.name).put("color", stroke.color).put("opacity", stroke.opacity.toDouble()))
+            strokes.put(JSONObject().put("weight", stroke.weight.toDouble()).put("points", points).put("kind", stroke.kind.name).put("color", stroke.color).put("opacity", stroke.opacity.toDouble())
+                .put("smoothing", stroke.smoothing.toDouble()))
         }
         pages.put(strokes)
     }

@@ -7,6 +7,23 @@ import org.junit.Test
 
 class EraserSoundGestureTest {
     @Test
+    fun penContactAndJitterRemainSilentUntilActualTravel() {
+        val input = EraserAudioInput()
+        input.begin(50f, 100f, 0L)
+        repeat(15) { frame ->
+            val jitter = if (frame % 2 == 0) 0.8f else -0.8f
+            assertNull(input.move(50f + jitter, 100f - jitter, (frame + 1) * 16L))
+        }
+        val drag = input.move(53f, 100f, 256L)!!
+        assertTrue(drag.dx >= 2.4f)
+        assertNull(input.move(53.3f, 100.2f, 272L))
+        assertNull(input.move(53.9f, 100.2f, 380L))
+        assertTrue(input.move(50f, 100f, 396L)!!.dx < 0f)
+    }
+
+
+
+    @Test
     fun silenceUntilThePenMovesIncludingSlowMovements() {
         val gesture = EraserSoundGesture()
         assertNull(gesture.move(0f, 0f, 100))
