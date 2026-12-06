@@ -54,9 +54,9 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
         }
     }
 
-    fun move(pageProgress: Float) {
+    fun move(pageProgress: Float, restart: Boolean = false) {
         if (pageProgress < 0.002f || isMuted()) return
-        if (active == null || finishing) begin()
+        if (active == null || finishing || restart) begin()
         if (active == null) return
 
         progress = pageProgress.coerceIn(0f, 1f)
@@ -157,8 +157,12 @@ internal class PageTurnMotion(initialPage: Int) {
     private var settled = initialPage
     private var position = initialPage.toFloat()
     private var tracking = false
+    private var direction = 0
+    private var legStart = initialPage.toFloat()
 
-    fun update(page: Int, offset: Float, scrolling: Boolean, settledPage: Int): Update? {
+    fun update(
+        page: Int, offset: Float, scrolling: Boolean, settledPage: Int, dragging: Boolean = scrolling
+    ): Update? {
         if (!scrolling) {
             val result = when {
                 settledPage != settled -> Update.Complete
@@ -168,19 +172,31 @@ internal class PageTurnMotion(initialPage: Int) {
             settled = settledPage
             position = settledPage.toFloat()
             tracking = false
+            direction = 0
+            legStart = position
             return result
         }
         val current = page + offset
-        if (abs(current - position) < 0.002f) return null
-        val displacement = abs(current - settled)
-        val receding = displacement <= abs(position - settled)
+        val delta = current - position
+        if (abs(delta) < 0.002f) return null
+        val nextDirection = if (delta > 0) 1 else -1
+        val reversed = direction != 0 && nextDirection != direction
+        val receding = abs(current - settled) < abs(position - settled)
+        if (receding && !dragging) {
+            position = current
+            return Update.Retreat
+        }
+        if (reversed && abs(delta) < 0.012f) return null
+
+        if (reversed) legStart = position
+        direction = nextDirection
         position = current
         tracking = true
-        return if (receding) Update.Retreat else Update.Motion(displacement)
+        return Update.Motion(abs(current - legStart), restart = reversed)
     }
 
     sealed interface Update {
-        data class Motion(val progress: Float) : Update
+        data class Motion(val progress: Float, val restart: Boolean = false) : Update
         data object Retreat : Update
         data object Complete : Update
         data object Cancel : Update

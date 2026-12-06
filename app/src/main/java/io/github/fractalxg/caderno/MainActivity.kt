@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -244,16 +245,17 @@ private fun NoteEditor(
     var status by remember { mutableStateOf("") }
     val pager = rememberPagerState { note.pages.size + 1 }
     DisposableEffect(eraserSound) { onDispose { eraserSound?.stop() } }
+    val dragging by pager.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(pager, pageSound, transcriptOpen) {
         if (pageSound == null || transcriptOpen) return@LaunchedEffect
         val motion = PageTurnMotion(pager.settledPage)
         try {
             snapshotFlow {
                 TurnPosition(pager.currentPage, pager.currentPageOffsetFraction,
-                    pager.isScrollInProgress, pager.settledPage)
+                    pager.isScrollInProgress, pager.settledPage, dragging)
             }.collect { frame ->
-                when (val update = motion.update(frame.page, frame.offset, frame.scrolling, frame.settledPage)) {
-                    is PageTurnMotion.Update.Motion -> pageSound.move(update.progress)
+                when (val update = motion.update(frame.page, frame.offset, frame.scrolling, frame.settledPage, frame.dragging)) {
+                    is PageTurnMotion.Update.Motion -> pageSound.move(update.progress, update.restart)
                     PageTurnMotion.Update.Retreat -> pageSound.pauseDrag()
                     PageTurnMotion.Update.Complete -> pageSound.finish()
                     PageTurnMotion.Update.Cancel -> pageSound.stop()
@@ -533,7 +535,7 @@ private fun toolColors() = IconButtonDefaults.filledTonalIconToggleButtonColors(
     checkedContainerColor = MaterialTheme.colorScheme.primary,
     checkedContentColor = MaterialTheme.colorScheme.onPrimary
 )
-private data class TurnPosition(val page: Int, val offset: Float, val scrolling: Boolean, val settledPage: Int)
+private data class TurnPosition(val page: Int, val offset: Float, val scrolling: Boolean, val settledPage: Int, val dragging: Boolean)
 private fun Modifier.pageSoundOnTouch(pager: PagerState, sound: PageTurnSound?): Modifier {
     if (sound == null) return this
     return pointerInput(pager, sound) {

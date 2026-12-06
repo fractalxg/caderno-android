@@ -2,6 +2,7 @@ package io.github.fractalxg.caderno
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PageTurnMotionTest {
@@ -20,7 +21,7 @@ class PageTurnMotionTest {
     fun dragBackToTheOriginalPageCancelsTheSound() {
         val motion = PageTurnMotion(1)
         motion.update(1, -0.35f, true, 1)
-        assertEquals(PageTurnMotion.Update.Retreat, motion.update(1, -0.1f, true, 1))
+        assertEquals(PageTurnMotion.Update.Retreat, motion.update(1, -0.1f, true, 1, dragging = false))
         assertEquals(PageTurnMotion.Update.Cancel, motion.update(1, 0f, false, 1))
     }
 
@@ -29,9 +30,12 @@ class PageTurnMotionTest {
         val motion = PageTurnMotion(0)
         val start = motion.update(0, 0.12f, true, 0) as PageTurnMotion.Update.Motion
         assertEquals(43, dragAudioLimit(340, start.progress))
-        assertEquals(PageTurnMotion.Update.Retreat, motion.update(0, 0.06f, true, 0))
+        val returning = motion.update(0, 0.06f, true, 0) as PageTurnMotion.Update.Motion
+        assertTrue(returning.restart)
+        assertEquals(0.06f, returning.progress, 0.001f)
         val repeated = motion.update(0, 0.12f, true, 0) as PageTurnMotion.Update.Motion
-        assertEquals(dragAudioLimit(340, start.progress), dragAudioLimit(340, repeated.progress))
+        assertTrue(repeated.restart)
+        assertEquals(0.06f, repeated.progress, 0.001f)
         assertEquals(PageTurnMotion.Update.Cancel, motion.update(0, 0f, false, 0))
     }
 
