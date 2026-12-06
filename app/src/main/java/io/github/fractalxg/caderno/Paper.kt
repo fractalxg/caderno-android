@@ -107,13 +107,7 @@ internal fun Paper(
         }
         val point = InkPoint(x / width, y / width, time, nextPressure)
         active.add(point)
-        if (erasing && rub.add(Offset(point.x, point.y), rubStep)) {
-            rubVersion++
-            if (previous != null && !terminal) {
-                onRubMotion((point.x - previous.x) * width / paperDensity,
-                    (point.y - previous.y) * width / paperDensity, time - previous.time)
-            }
-        }
+        if (erasing && rub.add(Offset(point.x, point.y), rubStep)) rubVersion++
     }
 
     Canvas(
@@ -151,8 +145,14 @@ internal fun Paper(
                     MotionEvent.ACTION_MOVE -> {
                         val current = event.findPointerIndex(pointer)
                         if (current >= 0) {
+                            val from = if (erasing) active.lastOrNull() else null
                             repeat(event.historySize) { append(event, current, it) }
                             append(event, current)
+                            if (from != null) {
+                                val to = active.last()
+                                onRubMotion((to.x - from.x) * width / paperDensity,
+                                    (to.y - from.y) * width / paperDensity, to.time - from.time)
+                            }
                         }
                         true
                     }
