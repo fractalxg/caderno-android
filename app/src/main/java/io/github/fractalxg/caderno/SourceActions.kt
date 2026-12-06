@@ -2,7 +2,11 @@ package io.github.fractalxg.caderno
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
-import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.Window
 import android.net.Uri
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -18,13 +22,19 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
 @Composable
@@ -102,8 +112,12 @@ private fun WebSourceDialog(onDismiss: () -> Unit, onCapture: (Bitmap, String) -
     var loaded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var browser by remember { mutableStateOf<WebView?>(null) }
+    var capturing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        val focus = LocalFocusManager.current
         Surface(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.88f)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Página web", style = MaterialTheme.typography.titleLarge)
@@ -121,6 +135,7 @@ private fun WebSourceDialog(onDismiss: () -> Unit, onCapture: (Bitmap, String) -
                         error = null
                         loaded = false
                         loading = true
+                        focus.clearFocus()
                         browser?.loadUrl(candidate)
                     }
                 }, enabled = address.isNotBlank() && browser != null) { Text("Abrir") }
@@ -181,21 +196,29 @@ private fun WebSourceDialog(onDismiss: () -> Unit, onCapture: (Bitmap, String) -
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text("Cancelar") }
-                    TextButton(enabled = loaded, onClick = {
+                    TextButton(enabled = loaded && !capturing, onClick = {
                         val view = browser ?: return@TextButton
-                        if (view.width < 1 || view.height < 1) return@TextButton
-                        val scale = minOf(1f, 1800f / maxOf(view.width, view.height))
-                        val bitmap = Bitmap.createBitmap((view.width * scale).roundToInt().coerceAtLeast(1),
-                            (view.height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-                        val canvas = Canvas(bitmap)
-                        canvas.drawColor(android.graphics.Color.WHITE)
-                        canvas.scale(scale, scale)
-                        canvas.translate(-view.scrollX.toFloat(), -view.scrollY.toFloat())
-                        view.draw(canvas)
-                        val title = view.title?.takeIf(String::isNotBlank)
-                            ?: Uri.parse(view.url.orEmpty()).host ?: "Página web"
-                        onCapture(bitmap, title.take(120))
-                    }) { Text("Inserir trecho") }
+                        val window = dialogWindow ?: run {
+                            error = "Não foi possível acessar a prévia da página."
+                            return@TextButton
+                        }
+                        capturing = true
+                        error = null
+                        scope.launch {
+                            try {
+                                val bitmap = captureVisibleWebPage(window, view)
+                                if (bitmap == null) {
+                                    error = "A captura ficou em branco. Role até o conteúdo e tente de novo."
+                                } else {
+                                    val title = view.title?.takeIf(String::isNotBlank)
+                                        ?: Uri.parse(view.url.orEmpty()).host ?: "Página web"
+                                    onCapture(bitmap, title.take(120))
+                                }
+                            } finally {
+                                capturing = false
+                            }
+                        }
+                    }) { Text(if (capturing) "Capturando…" else "Inserir trecho") }
                 }
             }
         }
@@ -204,3 +227,67 @@ private fun WebSourceDialog(onDismiss: () -> Unit, onCapture: (Bitmap, String) -
 
 private fun Uri.isWebSource(): Boolean =
     scheme.equals("https", ignoreCase = true) && !host.isNullOrBlank() && userInfo == null
+private suspend fun captureVisibleWebPage(window: Window, view: WebView): Bitmap? {
+    withTimeoutOrNull(2500) {
+        suspendCancellableCoroutine<Unit> { continuation ->
+            view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) {
+                    if (continuation.isActive) continuation.resume(Unit)
+                }
+            })
+        }
+    } ?: return null
+
+    // PixelCopy reads the compositor's latest window frame, so wait for the ready WebView to draw.
+    view.invalidate()
+    repeat(2) { withFrameNanos { } }
+    repeat(2) {
+        val bitmap = copyWebViewPixels(window, view)
+        if (bitmap != null) {
+            if (bitmap.hasVisibleContent()) return bitmap
+            bitmap.recycle()
+        }
+        withFrameNanos { }
+    }
+    return null
+}
+
+private suspend fun copyWebViewPixels(window: Window, view: WebView): Bitmap? {
+    if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) return null
+    val location = IntArray(2)
+    view.getLocationInWindow(location)
+    val bounds = Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+    val scale = minOf(1f, 1800f / maxOf(bounds.width(), bounds.height()))
+    val bitmap = Bitmap.createBitmap((bounds.width() * scale).roundToInt().coerceAtLeast(1),
+        (bounds.height() * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+
+    return suspendCancellableCoroutine { continuation ->
+        try {
+            PixelCopy.request(window, bounds, bitmap, { result ->
+                if (continuation.isActive && result == PixelCopy.SUCCESS) {
+                    bitmap.setHasAlpha(false)
+                    continuation.resume(bitmap)
+                } else {
+                    bitmap.recycle()
+                    if (continuation.isActive) continuation.resume(null)
+                }
+            }, Handler(Looper.getMainLooper()))
+        } catch (_: IllegalArgumentException) {
+            bitmap.recycle()
+            continuation.resume(null)
+        }
+    }
+}
+
+private fun Bitmap.hasVisibleContent(): Boolean {
+    val sample = Bitmap.createScaledBitmap(this, minOf(width, 112), minOf(height, 112), false)
+    val pixels = IntArray(sample.width * sample.height)
+    sample.getPixels(pixels, 0, sample.width, 0, 0, sample.width, sample.height)
+    if (sample !== this) sample.recycle()
+    val base = pixels.first()
+    return pixels.any { color ->
+        kotlin.math.abs(android.graphics.Color.red(color) - android.graphics.Color.red(base)) > 16 ||
+            kotlin.math.abs(android.graphics.Color.green(color) - android.graphics.Color.green(base)) > 16 ||
+            kotlin.math.abs(android.graphics.Color.blue(color) - android.graphics.Color.blue(base)) > 16
+    }
+}
