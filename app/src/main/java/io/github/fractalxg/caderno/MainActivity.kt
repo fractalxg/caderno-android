@@ -52,6 +52,8 @@ import androidx.compose.ui.unit.sp
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.abs
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 
@@ -239,6 +241,10 @@ private fun NoteEditor(
     var colorOpen by rememberSaveable { mutableStateOf(false) }
     val inkColor = colors[kind.ordinal]
     val beforeErasure = remember { mutableStateMapOf<Int, List<PenStroke>>() }
+    var alignWriting by rememberSaveable { mutableStateOf(true) }
+    val pendingAlignment = remember { mutableListOf<PenStroke>() }
+    var alignmentPage by remember { mutableIntStateOf(0) }
+    var alignmentJob by remember { mutableStateOf<Job?>(null) }
     val brushWidth = widths[kind.ordinal]
     var smoothingByTool by rememberSaveable { mutableStateOf(FloatArray(BrushKind.entries.size) { 1f }) }
     val smoothing = smoothingByTool[kind.ordinal]
@@ -268,10 +274,27 @@ private fun NoteEditor(
             pageSound.stop()
         }
     }
+    fun finishAlignment() {
+        alignmentJob?.cancel()
+        if (pendingAlignment.isEmpty()) return
+        val batch = pendingAlignment.toList()
+        pendingAlignment.clear()
+        val index = alignmentPage
+        val aligned = alignHandwriting(batch, note.paperSpacing.lines / 14f)
+        if (aligned === batch) return
+        update { current ->
+            val page = current.pages.getOrNull(index).orEmpty()
+            val suffix = page.takeLast(batch.size)
+            if (suffix.size == batch.size && suffix.indices.all { suffix[it] === batch[it] }) {
+                current.withPage(index, page.dropLast(batch.size) + aligned)
+            } else current
+        }
+    }
+
     Column(modifier.fillMaxHeight().padding(horizontal = 8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = back) { Text("‹  Notas") }
+            TextButton(onClick = { finishAlignment(); back() }) { Text("‹  Notas") }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { paperOpen = true }) {
                     Icon(painterResource(note.paperType.icon), contentDescription = "Tipo de papel")
@@ -373,6 +396,8 @@ private fun NoteEditor(
                                 note.pages.getOrNull(pager.currentPage)?.isNotEmpty() == true),
                         onClick = {
                             val index = pager.currentPage
+                            alignmentJob?.cancel()
+                            pendingAlignment.clear()
                             val restored = beforeErasure.remove(index)
                             update { current ->
                                 val page = current.pages.getOrNull(index).orEmpty()
@@ -384,6 +409,12 @@ private fun NoteEditor(
                     }
                 }
                 ActiveTool(kind, eraseMode, inkColor) { colorOpen = true }
+                if (note.paperType == PaperType.LINED) {
+                    FilterChip(selected = alignWriting, onClick = {
+                        finishAlignment()
+                        alignWriting = !alignWriting
+                    }, label = { Text("Alinhar caligrafia") })
+                }
                 HorizontalPager(
                     state = pager,
                     modifier = Modifier.fillMaxWidth().aspectRatio(PaperAspectRatio).clipToBounds()
@@ -402,13 +433,30 @@ private fun NoteEditor(
                         eraserSelected = eraseMode,
                         modifier = Modifier.fillMaxSize(),
                         enabled = !pager.isScrollInProgress && index == pager.settledPage,
-                        onStroke = { stroke ->
+                        onStrokeBegin = { alignmentJob?.cancel() },
+                        onStroke = { stroke, shape ->
                             beforeErasure.remove(index)
+                            val shouldAlign = !shape && alignWriting && note.paperType == PaperType.LINED &&
+                                stroke.kind != BrushKind.HIGHLIGHTER
+                            val previous = pendingAlignment.lastOrNull()
+                            if (previous != null && (!shouldAlign || index != alignmentPage ||
+                                    !sameWritingGroup(previous, stroke, note.paperSpacing.lines / 14f))
+                            ) finishAlignment()
                             update { current ->
                                 current.withPage(index, current.pages.getOrNull(index).orEmpty() + stroke)
                             }
+                            if (shouldAlign) {
+                                alignmentPage = index
+                                pendingAlignment.add(stroke)
+                                alignmentJob = scope.launch {
+                                    delay(540)
+                                    finishAlignment()
+                                }
+                            }
                         },
                         onErase = { points, radius, dpInPaper ->
+                            alignmentJob?.cancel()
+                            pendingAlignment.clear()
                             val page = note.pages.getOrNull(index).orEmpty()
                             val remaining = rubStrokes(page, points, radius, dpInPaper)
                             if (remaining !== page) {
@@ -441,6 +489,7 @@ private fun NoteEditor(
 
     if (paperOpen) {
         PaperDialog(note.paperType, note.paperSpacing, onApply = { type, spacing ->
+            finishAlignment()
             update {
                 if (it.paperType == type && it.paperSpacing == spacing) it
                 else it.copy(paperType = type, paperSpacing = spacing)

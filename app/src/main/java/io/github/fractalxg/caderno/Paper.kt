@@ -12,6 +12,7 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Path
 import android.view.MotionEvent
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.math.roundToInt
@@ -59,7 +60,8 @@ internal fun Paper(
     inkColor: Int,
     smoothing: Float,
     eraserSelected: Boolean,
-    onStroke: (PenStroke) -> Unit,
+    onStroke: (PenStroke, Boolean) -> Unit,
+    onStrokeBegin: () -> Unit,
     onErase: (List<Offset>, Float, Float) -> Unit,
     onRubMotion: (Float, Float, Long) -> Unit,
     onRubEnd: () -> Unit,
@@ -74,6 +76,8 @@ internal fun Paper(
     val minimumDistance = with(LocalDensity.current) { 0.5.dp.toPx() }
     val paperDensity = LocalDensity.current.density
     val eraserRadius = with(LocalDensity.current) { RubRadiusDp.dp.toPx() }
+    var holdAnchor by remember { mutableStateOf<Offset?>(null) }
+    var shapePreview by remember { mutableStateOf<List<InkPoint>?>(null) }
     val rub = remember { EraserGesture() }
     val rubAudioInput = remember { EraserAudioInput() }
     val rubStep = RubStepDp * paperDensity / width
@@ -89,6 +93,14 @@ internal fun Paper(
         }
     }
     val disallow = remember { RequestDisallowInterceptTouchEvent() }
+
+    LaunchedEffect(holdAnchor, pointer) {
+        if (holdAnchor == null || pointer == -1) return@LaunchedEffect
+        delay(420)
+        if (!erasing && pointer != -1 && shapePreview == null) {
+            shapePreview = quickShape(active.toList(), paperDensity / width)
+        }
+    }
 
     fun append(event: MotionEvent, index: Int, history: Int? = null, terminal: Boolean = false) {
         val x = history?.let { event.getHistoricalX(index, it) } ?: event.getX(index)
@@ -109,6 +121,13 @@ internal fun Paper(
         }
         val point = InkPoint(x / width, y / width, time, nextPressure)
         active.add(point)
+        if (!erasing && !terminal) {
+            val position = Offset(point.x, point.y)
+            val anchor = holdAnchor
+            if (anchor == null || (position - anchor).getDistance() > 2.2f * paperDensity / width) {
+                holdAnchor = position
+            }
+        }
         if (erasing && rub.add(Offset(point.x, point.y), rubStep)) rubVersion++
     }
 
@@ -120,6 +139,8 @@ internal fun Paper(
                 val newWidth = it.width.coerceAtLeast(1)
                 if (width != newWidth) {
                     active.clear()
+                    shapePreview = null
+                    holdAnchor = null
                     rub.clear()
                     if (erasing) onRubEnd()
                     pointer = -1
@@ -136,6 +157,8 @@ internal fun Paper(
                     MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                         if (pointer == -1 && event.isPen(index)) {
                             active.clear()
+                            shapePreview = null
+                            holdAnchor = null
                             rub.clear()
                             erasing = eraserSelected || event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
                             pointer = event.getPointerId(index)
@@ -144,6 +167,8 @@ internal fun Paper(
                                 val start = active.first()
                                 rubAudioInput.begin(start.x * width / paperDensity,
                                     start.y * width / paperDensity, start.time)
+                            } else {
+                                onStrokeBegin()
                             }
                             disallow(true)
                         }
@@ -151,7 +176,7 @@ internal fun Paper(
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val current = event.findPointerIndex(pointer)
-                        if (current >= 0) {
+                        if (current >= 0 && shapePreview == null) {
                             repeat(event.historySize) { append(event, current, it) }
                             append(event, current)
                             if (erasing) {
@@ -171,7 +196,11 @@ internal fun Paper(
                                 val points = active.toList()
                                 if (erasing) {
                                     if (rub.stamps.isNotEmpty()) onErase(rub.stamps.toList(), eraserRadius / width, paperDensity / width)
-                                } else onStroke(PenStroke(points, weight, kind, inkColor, smoothing = smoothing))
+                                } else {
+                                    val geometry = shapePreview
+                                    onStroke(PenStroke(geometry ?: points, weight, kind, inkColor,
+                                        smoothing = if (geometry == null) smoothing else 0f), geometry != null)
+                                }
                             }
                             active.clear()
                             rub.clear()
@@ -183,6 +212,8 @@ internal fun Paper(
                     }
                     MotionEvent.ACTION_CANCEL -> {
                         active.clear()
+                        shapePreview = null
+                        holdAnchor = null
                         rub.clear()
                         if (erasing) onRubEnd()
                         pointer = -1
@@ -217,7 +248,11 @@ internal fun Paper(
             drawCircle(InkBlack, eraserRadius, center, style = Stroke(1.dp.toPx()))
         } else {
             image?.let { drawImage(it, dstSize = pixelSize) }
-            drawIntoCanvas { brush.draw(it.nativeCanvas, active, size.width, density, weight, kind, inkColor, smoothing = smoothing) }
+            drawIntoCanvas {
+                val geometry = shapePreview
+                brush.draw(it.nativeCanvas, geometry ?: active, size.width, density, weight, kind, inkColor,
+                    smoothing = if (geometry == null) smoothing else 0f)
+            }
         }
     }
 }

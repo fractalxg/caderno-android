@@ -10,6 +10,12 @@ App Android de anotações manuscritas em Kotlin, Gradle e Jetpack Compose com M
 
 A folha tem fundo fosco, linhas suaves e um traço grafite com curvas suavizadas com espessura ajustável pelo controle deslizante. A biblioteca usa cartões e contornos inspirados no painel do [COLMI R12 Android](https://github.com/fractalxg/colmi-r12-android/blob/main/app/src/main/java/io/github/fractalxg/colmir12/RingPanel.kt).
 
+## Formas e caligrafia
+
+Para regularizar uma linha, elipse, triângulo, retângulo ou seta, desenhe a forma em um gesto contínuo e mantenha a ponta parada no fim por um instante. A prévia é confirmada ao levantar a caneta.
+
+No papel com linhas, **Alinhar caligrafia** ajusta a base da escrita, a inclinação e a variação de espessura enquanto preserva as formas desenhadas. O recurso pode ser desativado na barra de escrita.
+
 ## Som de página
 
 Os efeitos são três gravações de folhas virando, sob [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Cada amostra foi recortada para manter uma virada, com redução de graves e ajuste de volume. As gravações alternam sem repetir consecutivamente.
