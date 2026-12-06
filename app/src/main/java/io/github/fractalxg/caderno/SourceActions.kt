@@ -22,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
@@ -69,19 +70,20 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
     if (open) {
         AlertDialog(
             onDismissRequest = onDismiss,
+            icon = { Icon(painterResource(R.drawable.ic_add_source), contentDescription = null) },
             title = { Text("Adicionar fonte") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = {
                         onDismiss()
                         document.launch(arrayOf("image/*"))
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Imagem") }
+                    }, modifier = Modifier.fillMaxWidth()) { SourceOption(R.drawable.ic_source_image, "Imagem") }
                     OutlinedButton(onClick = {
                         onDismiss()
                         document.launch(arrayOf("application/pdf", "text/*", "application/csv"))
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Arquivo PDF ou texto") }
+                    }, modifier = Modifier.fillMaxWidth()) { SourceOption(R.drawable.ic_source_file, "Arquivo PDF ou texto") }
                     OutlinedButton(onClick = { onDismiss(); web = true },
-                        modifier = Modifier.fillMaxWidth()) { Text("Página web") }
+                        modifier = Modifier.fillMaxWidth()) { SourceOption(R.drawable.ic_source_web, "Página web") }
                 }
             },
             confirmButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
@@ -290,4 +292,10 @@ private fun Bitmap.hasVisibleContent(): Boolean {
             kotlin.math.abs(android.graphics.Color.green(color) - android.graphics.Color.green(base)) > 16 ||
             kotlin.math.abs(android.graphics.Color.blue(color) - android.graphics.Color.blue(base)) > 16
     }
+}
+@Composable
+private fun RowScope.SourceOption(icon: Int, label: String) {
+    Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(22.dp))
+    Spacer(Modifier.width(12.dp))
+    Text(label, Modifier.weight(1f))
 }

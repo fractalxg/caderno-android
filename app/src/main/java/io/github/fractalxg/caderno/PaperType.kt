@@ -99,7 +99,12 @@ internal fun PaperDialog(
                     .semantics { contentDescription = "Prévia do papel " + type.title })
                 if (onAddSource != null) {
                     OutlinedButton(onClick = { onAddSource(type, drafted) },
-                        modifier = Modifier.fillMaxWidth()) { Text("Adicionar fonte") }
+                        modifier = Modifier.fillMaxWidth()) {
+                        Icon(painterResource(R.drawable.ic_add_source), contentDescription = null,
+                            modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Adicionar fonte")
+                    }
                     Text("Imagens, documentos e páginas web", style = MaterialTheme.typography.bodySmall)
                 }
             }
