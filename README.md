@@ -10,6 +10,10 @@ App Android de anotações manuscritas em Kotlin, Gradle e Jetpack Compose com M
 
 A folha tem fundo fosco, linhas suaves e um traço grafite com curvas suavizadas com espessura ajustável pelo controle deslizante. A biblioteca usa cartões e contornos inspirados no painel do [COLMI R12 Android](https://github.com/fractalxg/colmi-r12-android/blob/main/app/src/main/java/io/github/fractalxg/colmir12/RingPanel.kt).
 
+## Fontes para anotar
+
+Use **Adicionar fonte** em **Nova nota** ou pelo ícone de folha com um sinal de mais no editor. Imagens entram como uma página, PDFs e arquivos de texto são paginados, e sites HTTPS entram como uma captura do trecho visível. Você pode importar mais fontes e escrever por cima delas. As páginas importadas ficam salvas no aparelho.
+
 ## Formas rápidas
 
 Para regularizar uma linha, elipse, triângulo, retângulo ou seta, desenhe a forma em um gesto contínuo e mantenha a ponta parada no fim por um instante. A prévia é confirmada ao levantar a caneta.

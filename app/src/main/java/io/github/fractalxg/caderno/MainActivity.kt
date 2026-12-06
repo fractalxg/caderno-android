@@ -54,6 +54,7 @@ import java.util.Date
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,6 +126,7 @@ private fun Notebook(
     val notes = remember(store) { mutableStateListOf<Note>().apply { addAll(store.load()) } }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var creating by rememberSaveable { mutableStateOf(false) }
+    var importOnOpen by rememberSaveable { mutableStateOf(false) }
     val note = notes.find { it.id == selected }
     BackHandler(note != null) { selected = null }
 
@@ -148,7 +150,9 @@ private fun Notebook(
                         val changed = change(current)
                         if (changed !== current) save(changed)
                     }
-                }, onAppearance = onAppearance, colors = colors, onColor = onColor, pageSound = pageSound, eraserSound = eraserSound,
+                }, onAppearance = onAppearance, colors = colors, onColor = onColor, pageSound = pageSound,
+                    eraserSound = eraserSound, openSourcesInitially = importOnOpen,
+                    onInitialSourceHandled = { importOnOpen = false },
                     back = { selected = null }, delete = {
                     store.delete(note.id)
                     notes.removeAll { it.id == note.id }
@@ -158,12 +162,16 @@ private fun Notebook(
         }
     }
     if (creating) {
-        PaperDialog(selected = null, onApply = { type, spacing ->
+        fun create(type: PaperType, spacing: PaperSpacing, addSource: Boolean) {
             val fresh = Note(paperType = type, paperSpacing = spacing)
             save(fresh)
+            importOnOpen = addSource
             selected = fresh.id
             creating = false
-        }, onDismiss = { creating = false })
+        }
+        PaperDialog(selected = null, onApply = { type, spacing -> create(type, spacing, false) },
+            onDismiss = { creating = false },
+            onAddSource = { type, spacing -> create(type, spacing, true) })
     }
 }
 
@@ -226,7 +234,7 @@ private fun Library(notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Uni
 private fun NoteEditor(
     note: Note, modifier: Modifier, update: ((Note) -> Note) -> Unit, onAppearance: () -> Unit,
     colors: List<Int>, onColor: (BrushKind, Int) -> Unit, pageSound: PageTurnSound?, eraserSound: EraserMotionSound?,
-    back: () -> Unit, delete: () -> Unit
+    openSourcesInitially: Boolean, onInitialSourceHandled: () -> Unit, back: () -> Unit, delete: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -244,6 +252,8 @@ private fun NoteEditor(
     val smoothing = smoothingByTool[kind.ordinal]
     var deleting by rememberSaveable { mutableStateOf(false) }
     var paperOpen by rememberSaveable { mutableStateOf(false) }
+    var sourcesOpen by rememberSaveable { mutableStateOf(openSourcesInitially) }
+    LaunchedEffect(Unit) { if (openSourcesInitially) onInitialSourceHandled() }
     var status by remember { mutableStateOf("") }
     val pager = rememberPagerState { note.pages.size + 1 }
     DisposableEffect(eraserSound) { onDispose { eraserSound?.stop() } }
@@ -275,6 +285,9 @@ private fun NoteEditor(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { paperOpen = true }) {
                     Icon(painterResource(note.paperType.icon), contentDescription = "Tipo de papel")
+                }
+                IconButton(onClick = { sourcesOpen = true }) {
+                    Icon(painterResource(R.drawable.ic_add_source), contentDescription = "Adicionar fonte")
                 }
                 PaletteButton(onAppearance)
                 TextButton(onClick = { deleting = true }) { Text("Excluir") }
@@ -385,6 +398,10 @@ private fun NoteEditor(
                     }
                 }
                 ActiveTool(kind, eraseMode, inkColor) { colorOpen = true }
+                note.sources[pager.currentPage]?.let { source ->
+                    Text(source.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge)
+                }
                 HorizontalPager(
                     state = pager,
                     modifier = Modifier.fillMaxWidth().aspectRatio(PaperAspectRatio).clipToBounds()
@@ -394,6 +411,8 @@ private fun NoteEditor(
                 ) { index ->
                     Paper(
                         paperType = note.paperType,
+                        noteId = note.id,
+                        source = note.sources[index],
                         spacing = note.paperSpacing.forType(note.paperType),
                         strokes = note.pages.getOrNull(index).orEmpty(),
                         weight = brushWidth,
@@ -441,6 +460,15 @@ private fun NoteEditor(
 
     }
 
+    SourceActions(note.id, sourcesOpen, onDismiss = { sourcesOpen = false }) { imported ->
+        val index = note.firstSourcePage()
+        update { it.withSources(imported) }
+        transcriptOpen = false
+        scope.launch {
+            snapshotFlow { pager.pageCount }.first { it > index }
+            pager.scrollToPage(index)
+        }
+    }
     if (paperOpen) {
         PaperDialog(note.paperType, note.paperSpacing, onApply = { type, spacing ->
             update {

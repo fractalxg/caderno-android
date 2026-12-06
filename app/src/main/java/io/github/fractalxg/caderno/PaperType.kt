@@ -42,7 +42,8 @@ internal data class PaperSpacing(val lines: Float = 1f, val dots: Float = 1f) {
 @Composable
 internal fun PaperDialog(
     selected: PaperType?, spacing: PaperSpacing = PaperSpacing(),
-    onApply: (PaperType, PaperSpacing) -> Unit, onDismiss: () -> Unit
+    onApply: (PaperType, PaperSpacing) -> Unit, onDismiss: () -> Unit,
+    onAddSource: ((PaperType, PaperSpacing) -> Unit)? = null
 ) {
     var type by rememberSaveable { mutableStateOf(selected ?: PaperType.LINED) }
     var lines by rememberSaveable { mutableFloatStateOf(spacing.lines) }
@@ -96,6 +97,11 @@ internal fun PaperDialog(
                     .paperGuides(type, drafted.forType(type), referenceWidth)
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, previewShape)
                     .semantics { contentDescription = "Prévia do papel " + type.title })
+                if (onAddSource != null) {
+                    OutlinedButton(onClick = { onAddSource(type, drafted) },
+                        modifier = Modifier.fillMaxWidth()) { Text("Adicionar fonte") }
+                    Text("Imagens, documentos e páginas web", style = MaterialTheme.typography.bodySmall)
+                }
             }
         },
         confirmButton = {

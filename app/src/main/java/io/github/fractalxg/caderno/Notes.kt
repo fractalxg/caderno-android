@@ -19,10 +19,28 @@ internal data class Note(
     val pages: List<List<PenStroke>> = listOf(emptyList()),
     val updated: Long = System.currentTimeMillis(),
     val paperType: PaperType = PaperType.LINED,
-    val paperSpacing: PaperSpacing = PaperSpacing()
+    val paperSpacing: PaperSpacing = PaperSpacing(),
+    val sources: Map<Int, PageSource> = emptyMap()
 ) {
-    val filledPageCount get() = pages.count { it.isNotEmpty() }
+    val filledPageCount get() = pages.indices.count { pages[it].isNotEmpty() || it in sources }
     val displayTitle get() = title.ifBlank { "Sem título" }
+
+    fun firstSourcePage(): Int =
+        if (pages.lastOrNull().isNullOrEmpty() && pages.lastIndex !in sources) pages.lastIndex.coerceAtLeast(0)
+        else pages.size
+
+    fun withSources(imported: List<PageSource>): Note {
+        if (imported.isEmpty()) return this
+        val first = firstSourcePage()
+        val newPages = pages.toMutableList()
+        val newSources = sources.toMutableMap()
+        imported.forEachIndexed { offset, source ->
+            val index = first + offset
+            if (index == newPages.size) newPages.add(emptyList())
+            newSources[index] = source
+        }
+        return copy(pages = newPages, sources = newSources)
+    }
 
     fun withPage(index: Int, strokes: List<PenStroke>): Note {
         require(index in 0..pages.size)
@@ -34,6 +52,7 @@ internal data class Note(
 
 internal class NoteStore(context: Context) {
     private val preferences = context.getSharedPreferences("notes", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
 
     fun load(): List<Note> {
         val (saved, waiting) = synchronized(lock) { preferences.all to (inFlight + pending) }
@@ -57,8 +76,19 @@ internal class NoteStore(context: Context) {
 
         val paperType = PaperType.entries.find { it.name == note.optString("paperType") } ?: PaperType.LINED
         val spacing = PaperSpacing(note.readSpacing("lineSpacing"), note.readSpacing("dotSpacing"))
+        val sources = mutableMapOf<Int, PageSource>()
+        note.optJSONObject("sources")?.let { entries ->
+            for (key in entries.keys()) {
+                val index = key.toIntOrNull() ?: continue
+                val source = entries.optJSONObject(key) ?: continue
+                val file = source.optString("file")
+                if (index in pages.indices && sourceFileName.matches(file)) {
+                    sources[index] = PageSource(file, source.optString("title", "Fonte importada"))
+                }
+            }
+        }
         Note(id, note.getString("title"), note.getString("transcript"), pages, note.getLong("updated"),
-            paperType, spacing)
+            paperType, spacing, sources)
     }.onFailure { Log.e("Caderno", "Falha ao abrir a nota", it) }.getOrNull()
 
     fun save(note: Note) = enqueue(note.id, note)
@@ -90,7 +120,11 @@ internal class NoteStore(context: Context) {
                 for ((id, note) in inFlight) {
                     if (note == null) edit.remove(id) else edit.putString(id, encode(note))
                 }
-                if (!edit.commit()) Log.e("Caderno", "Falha ao gravar a nota em disco")
+                if (edit.commit()) {
+                    for ((id, note) in inFlight) {
+                        if (note == null && noteIdPattern.matches(id)) sourceDirectory(appContext, id).deleteRecursively()
+                    }
+                } else Log.e("Caderno", "Falha ao gravar a nota em disco")
             } catch (failure: Exception) {
                 Log.e("Caderno", "Falha ao salvar a nota", failure)
             } finally {
@@ -137,10 +171,16 @@ private fun encode(note: Note): String {
         }
         pages.put(strokes)
     }
-    return JSONObject().put("title", note.title).put("transcript", note.transcript)
+    val sources = JSONObject()
+    note.sources.forEach { (index, source) ->
+        sources.put(index.toString(), JSONObject().put("file", source.file).put("title", source.title))
+    }
+    return JSONObject().put("sources", sources).put("title", note.title).put("transcript", note.transcript)
         .put("pages", pages).put("updated", note.updated).put("paperType", note.paperType.name)
         .put("lineSpacing", note.paperSpacing.lines.toDouble())
         .put("dotSpacing", note.paperSpacing.dots.toDouble()).toString()
 }
 private fun JSONObject.readSpacing(key: String): Float =
     optDouble(key, 1.0).toFloat().takeIf { it in paperSpacingRange } ?: 1f
+private val noteIdPattern = Regex("[0-9a-f-]{36}")
+private val sourceFileName = Regex("[0-9a-f-]{36}\\.jpg")

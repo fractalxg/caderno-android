@@ -2,6 +2,10 @@ package io.github.fractalxg.caderno
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BitmapFactory
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.graphics.BlurMaskFilter
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
@@ -34,6 +38,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -53,6 +59,8 @@ internal val InkBlack = Color(0xFF232321)
 @Composable
 internal fun Paper(
     paperType: PaperType,
+    noteId: String,
+    source: PageSource?,
     spacing: Float,
     strokes: List<PenStroke>,
     weight: Float,
@@ -68,6 +76,15 @@ internal fun Paper(
     enabled: Boolean = true
 ) {
     val shape = RoundedCornerShape(22.dp)
+    val context = LocalContext.current
+    val background by produceState<ImageBitmap?>(null, source, noteId) {
+        value = null
+        if (source != null) {
+            value = withContext(Dispatchers.IO) {
+                BitmapFactory.decodeFile(File(sourceDirectory(context, noteId), source.file).path)?.asImageBitmap()
+            }
+        }
+    }
     val active = remember { mutableStateListOf<InkPoint>() }
     var erasing by remember { mutableStateOf(false) }
     var pointer by remember { mutableIntStateOf(-1) }
@@ -131,8 +148,8 @@ internal fun Paper(
     }
 
     Canvas(
-        modifier.clip(shape).background(paperType.color)
-            .paperGuides(paperType, spacing)
+        modifier.clip(shape).background(if (source == null) paperType.color else Color.White)
+            .paperGuides(if (source == null) paperType else PaperType.BLANK, spacing)
             .border(1.dp, Color(0xFFDAD5C7), shape)
             .onSizeChanged {
                 val newWidth = it.width.coerceAtLeast(1)
@@ -146,7 +163,7 @@ internal fun Paper(
                     width = newWidth
                 }
             }
-            .semantics { contentDescription = "Área de escrita à mão" }
+            .semantics { contentDescription = source?.title ?: "Área de escrita à mão" }
             .pointerInteropFilter(disallow) { event ->
                 val index = event.actionIndex
                 if (event.actionMasked == MotionEvent.ACTION_DOWN &&
@@ -222,6 +239,11 @@ internal fun Paper(
             }
     ) {
         val pixelSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
+        background?.let { page ->
+            val scale = minOf(size.width / page.width, size.height / page.height)
+            val fitted = IntSize((page.width * scale).roundToInt(), (page.height * scale).roundToInt())
+            drawImage(page, dstOffset = IntOffset((pixelSize.width - fitted.width) / 2, 0), dstSize = fitted)
+        }
         val image = cache.update(strokes, pixelSize, density)
         val eraserPoint = if (erasing) active.lastOrNull() else null
         if (eraserPoint != null) {

@@ -1,0 +1,209 @@
+package io.github.fractalxg.caderno
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+internal data class PageSource(val file: String, val title: String)
+
+internal fun sourceDirectory(context: Context, noteId: String) =
+    File(File(context.filesDir, "source-pages"), noteId)
+
+internal class SourceImporter(private val context: Context, noteId: String) {
+    private val resolver = context.contentResolver
+    private val directory = sourceDirectory(context, noteId)
+
+    suspend fun import(uri: Uri): List<PageSource> = batch { output ->
+        val name = displayName(uri)
+        val mime = resolver.getType(uri).orEmpty()
+        when {
+            mime.startsWith("image/") -> {
+                val bitmap = image(uri) ?: throw IOException("Não foi possível abrir a imagem.")
+                output.add(save(bitmap, name))
+            }
+            mime == "application/pdf" || name.endsWith(".pdf", true) -> pdf(uri, name, output)
+            mime.startsWith("text/") || listOf(".txt", ".md", ".csv").any { name.endsWith(it, true) } ->
+                text(uri, name, output)
+            else -> throw IOException("Escolha uma imagem, um PDF ou um arquivo de texto.")
+        }
+    }
+
+    suspend fun capture(bitmap: Bitmap, title: String): List<PageSource> =
+        batch { it.add(save(bitmap, title)) }
+
+    private suspend fun batch(block: suspend (MutableList<PageSource>) -> Unit): List<PageSource> {
+        val created = mutableListOf<PageSource>()
+        try {
+            return withContext(Dispatchers.IO) {
+                block(created)
+                if (created.isEmpty()) throw IOException("A fonte não contém páginas.")
+                created.toList()
+            }
+        } catch (failure: Exception) {
+            created.forEach { File(directory, it.file).delete() }
+            throw failure
+        }
+    }
+
+    private fun displayName(uri: Uri): String =
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }?.take(120) ?: "Fonte importada"
+
+    private fun image(uri: Uri): Bitmap? {
+        if (Build.VERSION.SDK_INT >= 28) {
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+                val scale = minOf(1f, 1800f / maxOf(info.size.width, info.size.height))
+                decoder.setTargetSize((info.size.width * scale).roundToInt().coerceAtLeast(1),
+                    (info.size.height * scale).roundToInt().coerceAtLeast(1))
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        }
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        var sample = 1
+        while (maxOf(options.outWidth, options.outHeight) / sample > 1800) sample *= 2
+        options.inJustDecodeBounds = false
+        options.inSampleSize = sample
+        return resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+    }
+
+    private suspend fun pdf(uri: Uri, title: String, result: MutableList<PageSource>) {
+        val temp = File.createTempFile("caderno-source-", ".pdf", context.cacheDir)
+        try {
+            val buffer = ByteArray(32768)
+            val limit = 80L * 1024 * 1024
+            val input = resolver.openInputStream(uri) ?: throw IOException("Não foi possível abrir o PDF.")
+            input.use { source ->
+                temp.outputStream().use { target ->
+                    var total = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val size = source.read(buffer)
+                        if (size < 0) break
+                        total += size
+                        if (total > limit) throw IOException("O PDF ultrapassa 80 MB.")
+                        target.write(buffer, 0, size)
+                    }
+                }
+            }
+            val descriptor = ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY)
+            val renderer = try {
+                PdfRenderer(descriptor)
+            } catch (failure: Exception) {
+                descriptor.close()
+                throw IOException("Não foi possível abrir o PDF. Verifique se está protegido por senha.", failure)
+            }
+            renderer.use { pdf ->
+                if (pdf.pageCount > 60) throw IOException("O PDF ultrapassa 60 páginas.")
+                for (index in 0 until pdf.pageCount) {
+                    currentCoroutineContext().ensureActive()
+                    result.add(pdf.openPage(index).use { page ->
+                        val scale = 1600f / maxOf(page.width, page.height)
+                        val bitmap = Bitmap.createBitmap((page.width * scale).roundToInt().coerceAtLeast(1),
+                            (page.height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                        bitmap.eraseColor(Color.WHITE)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmap.setHasAlpha(false)
+                        save(bitmap, "$title · ${index + 1}/${pdf.pageCount}")
+                    })
+                }
+            }
+        } finally {
+            temp.delete()
+        }
+    }
+
+    private suspend fun text(uri: Uri, title: String, result: MutableList<PageSource>) {
+        val stream = resolver.openInputStream(uri) ?: throw IOException("Não foi possível abrir o arquivo.")
+        val chars = CharArray(90_001)
+        val count = stream.bufferedReader(Charsets.UTF_8).use { reader -> reader.readBlock(chars) }
+        if (count >= chars.size) throw IOException("O arquivo ultrapassa 90 mil caracteres.")
+        if (count <= 0) throw IOException("O arquivo de texto está vazio.")
+        val content = String(chars, 0, count).removePrefix("\uFEFF")
+        val width = 960
+        val height = 1400
+        val margin = 52
+        val paint = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(31, 30, 29)
+            textSize = 26f
+        }
+        val layout = StaticLayout.Builder.obtain(content, 0, content.length, paint, width - margin * 2)
+            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).build()
+        var first = 0
+        while (first < layout.lineCount) {
+            currentCoroutineContext().ensureActive()
+            val top = layout.getLineTop(first)
+            var end = first + 1
+            while (end < layout.lineCount && layout.getLineBottom(end) - top <= height - margin * 2) end++
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.WHITE)
+            canvas.clipRect(margin, margin, width - margin, margin + layout.getLineBottom(end - 1) - top)
+            canvas.translate(margin.toFloat(), (margin - top).toFloat())
+            layout.draw(canvas)
+            bitmap.setHasAlpha(false)
+            result.add(save(bitmap, "$title · ${result.size + 1}"))
+            first = end
+        }
+    }
+
+    private fun save(bitmap: Bitmap, title: String): PageSource {
+        val file = File(directory, UUID.randomUUID().toString() + ".jpg")
+        try {
+            directory.mkdirs()
+            file.outputStream().use {
+                val flattened = if (bitmap.hasAlpha()) {
+                    Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.RGB_565).also { opaque ->
+                        Canvas(opaque).apply {
+                            drawColor(Color.WHITE)
+                            drawBitmap(bitmap, 0f, 0f, null)
+                        }
+                    }
+                } else bitmap
+                try {
+                    if (!flattened.compress(Bitmap.CompressFormat.JPEG, 91, it)) {
+                        throw IOException("Não foi possível salvar a página.")
+                    }
+                } finally {
+                    if (flattened !== bitmap) flattened.recycle()
+                }
+            }
+            return PageSource(file.name, title)
+        } catch (failure: Exception) {
+            file.delete()
+            throw failure
+        } finally {
+            bitmap.recycle()
+        }
+    }
+}
+
+private fun java.io.Reader.readBlock(buffer: CharArray): Int {
+    var size = 0
+    while (size < buffer.size) {
+        val count = read(buffer, size, buffer.size - size)
+        if (count < 0) break
+        size += count
+    }
+    return size
+}
