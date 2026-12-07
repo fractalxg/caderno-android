@@ -26,4 +26,31 @@ class SourcePageTest {
         assertEquals(pdf, updated.sources[1])
         assertEquals(2, updated.filledPageCount)
     }
+
+    @Test
+    fun deletingSeparatePagesKeepsSourcesWithTheirOwnInk() {
+        val a = PenStroke(listOf(InkPoint(0.1f, 0.3f, 0L, 0.5f)), 2f)
+        val b = PenStroke(listOf(InkPoint(0.2f, 0.6f, 0L, 0.5f)), 2f)
+        val note = Note().withSources(listOf(image, pdf, PageSource("site.jpg", "Site")))
+            .withPage(1, listOf(a)).withPage(2, listOf(b))
+        val updated = note.withoutPages(setOf(0, 2))
+        assertEquals(1, updated.pages.size)
+        assertSame(a, updated.pages[0].single())
+        assertEquals(mapOf(0 to pdf), updated.sources)
+    }
+
+    @Test
+    fun deletingEveryPageLeavesAnEmptyNote() {
+        val note = Note().withSources(listOf(image)).withoutPages(setOf(0))
+        assertEquals(1, note.pages.size)
+        assertEquals(0, note.filledPageCount)
+    }
+
+    @Test
+    fun importedAspectFitsTheImageAndPreservesExistingInkBelowIt() {
+        assertEquals(0.9f, fittedPageAspect(0.9f, emptyList()), 0.001f)
+        val stroke = PenStroke(listOf(InkPoint(0.2f, 1.3f, 0L, 0.5f)), 2f)
+        assertEquals(1f / 1.335f, fittedPageAspect(0.9f, listOf(stroke)), 0.001f)
+        assertEquals(PaperAspectRatio, fittedPageAspect(null, emptyList()), 0f)
+    }
 }

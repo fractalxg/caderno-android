@@ -23,7 +23,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-internal data class PageSource(val file: String, val title: String)
+internal data class PageSource(val file: String, val title: String, val aspect: Float? = null)
 
 internal fun sourceDirectory(context: Context, noteId: String) =
     File(File(context.filesDir, "source-pages"), noteId)
@@ -188,7 +188,7 @@ internal class SourceImporter(private val context: Context, noteId: String) {
                     if (flattened !== bitmap) flattened.recycle()
                 }
             }
-            return PageSource(file.name, title)
+            return PageSource(file.name, title, bitmap.width.toFloat() / bitmap.height)
         } catch (failure: Exception) {
             file.delete()
             throw failure

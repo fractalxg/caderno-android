@@ -1,6 +1,7 @@
 package io.github.fractalxg.caderno
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Handler
@@ -17,6 +18,8 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,6 +34,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import java.io.IOException
+import java.text.Normalizer
+import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -111,6 +118,14 @@ private fun WebSourceDialog(onDismiss: () -> Unit, onCapture: (Bitmap, String) -
     var address by rememberSaveable { mutableStateOf("") }
     var openedAddress by rememberSaveable { mutableStateOf<String?>(null) }
     var invalid by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val store = remember(context) { WebSourceHistory(context.applicationContext) }
+    var history by remember(store) { mutableStateOf(store.load()) }
+    val suggestions = history.filter { entry ->
+        val words = address.webSearchKey().split(' ').filter(String::isNotBlank)
+        val search = (entry.title + " " + entry.url).webSearchKey()
+        words.all(search::contains)
+    }.take(5)
     val url = openedAddress
     if (url == null) {
         AlertDialog(
@@ -118,41 +133,76 @@ private fun WebSourceDialog(onDismiss: () -> Unit, onCapture: (Bitmap, String) -
             icon = { Icon(painterResource(R.drawable.ic_source_web), contentDescription = null) },
             title = { Text("Abrir página web") },
             text = {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = address,
                     onValueChange = { address = it; invalid = false },
                     label = { Text("Endereço do site") },
                     placeholder = { Text("https://exemplo.com") },
-                    supportingText = { if (invalid) Text("Digite um endereço HTTPS válido.") },
+                    supportingText = { if (invalid) Text("Digite um domínio HTTPS ou escolha um site do histórico.") },
                     singleLine = true,
                     isError = invalid,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (suggestions.isNotEmpty()) {
+                    Text(if (address.isBlank()) "Visitados recentemente" else "Sugestões",
+                        Modifier.padding(top = 10.dp), style = MaterialTheme.typography.labelMedium)
+                    for (entry in suggestions) {
+                        TextButton(onClick = {
+                            address = entry.url
+                            invalid = false
+                            openedAddress = entry.url
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(entry.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text(entry.url, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                }
             },
             confirmButton = {
                 TextButton(enabled = address.isNotBlank(), onClick = {
                     val raw = address.trim()
                     val candidate = if (raw.contains("://")) raw else "https://$raw"
-                    if (Uri.parse(candidate).isWebSource()) openedAddress = candidate else invalid = true
+                    val hostMatch = suggestions.firstOrNull { entry ->
+                        Uri.parse(entry.url).host?.removePrefix("www.").equals(raw.removePrefix("www."), ignoreCase = true)
+                    }
+                    val partialMatch = suggestions.singleOrNull()?.takeIf { entry ->
+                        !raw.contains("://") &&
+                            entry.url.substringAfter("://").startsWith(raw, ignoreCase = true)
+                    }
+                    val target = hostMatch?.url ?: partialMatch?.url
+                        ?: candidate.takeIf { Uri.parse(it).isValidWebAddress() }
+                        ?: suggestions.singleOrNull()?.url
+                    if (target == null) invalid = true else openedAddress = target
                 }) { Text("Abrir") }
             },
             dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
         )
     } else {
-        WebSourcePreview(url, onAddress = { openedAddress = null }, onDismiss, onCapture)
+        WebSourcePreview(url, onAddress = { openedAddress = null }, onDismiss = onDismiss,
+            onVisit = { visited ->
+                history = (listOf(visited) + history.filterNot { it.url == visited.url }).take(32)
+                store.save(history)
+            }, onCapture = onCapture)
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun WebSourcePreview(
-    url: String, onAddress: () -> Unit, onDismiss: () -> Unit, onCapture: (Bitmap, String) -> Unit
+    url: String, onAddress: () -> Unit, onDismiss: () -> Unit, onVisit: (WebVisit) -> Unit,
+    onCapture: (Bitmap, String) -> Unit
 ) {
     var loading by remember { mutableStateOf(true) }
     var loaded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var browser by remember { mutableStateOf<WebView?>(null) }
     var capturing by remember { mutableStateOf(false) }
+    val latestVisit by rememberUpdatedState(onVisit)
     val scope = rememberCoroutineScope()
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -163,9 +213,17 @@ private fun WebSourcePreview(
             modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.88f)
         ) {
             Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Página web", style = MaterialTheme.typography.titleLarge)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text("Página web", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    OutlinedButton(enabled = loaded && !capturing, onClick = { browser?.zoomOut() },
+                        contentPadding = PaddingValues(horizontal = 12.dp)) { Text("−") }
+                    Spacer(Modifier.width(6.dp))
+                    OutlinedButton(enabled = loaded && !capturing, onClick = { browser?.zoomIn() },
+                        contentPadding = PaddingValues(horizontal = 12.dp)) { Text("+") }
+                }
                 if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
-                else Text("Role até o trecho que quiser colocar na nota.",
+                else Text("Role ou dê zoom para enquadrar o trecho que será salvo.",
                     style = MaterialTheme.typography.bodySmall)
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
@@ -174,6 +232,9 @@ private fun WebSourcePreview(
                         factory = { context ->
                             WebView(context).apply {
                                 settings.useWideViewPort = true
+                                settings.setSupportZoom(true)
+                                settings.builtInZoomControls = true
+                                settings.displayZoomControls = false
                                 settings.allowFileAccess = false
                                 settings.allowContentAccess = false
                                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -194,6 +255,11 @@ private fun WebSourcePreview(
                                         loading = false
                                         loaded = error == null && Uri.parse(url).isWebSource()
                                         view.adjustColmiGallery()
+                                        if (loaded && view.url == url) {
+                                            val title = view.title?.takeIf(String::isNotBlank)
+                                                ?: Uri.parse(url).host ?: url
+                                            latestVisit(WebVisit(url, title.take(120)))
+                                        }
                                     }
 
                                     override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
@@ -365,3 +431,29 @@ private fun WebView.adjustColmiGallery() {
         """.trimIndent(), null
     )
 }
+private data class WebVisit(val url: String, val title: String)
+
+private class WebSourceHistory(context: Context) {
+    private val preferences = context.getSharedPreferences("web_sources", Context.MODE_PRIVATE)
+
+    fun load(): List<WebVisit> = runCatching {
+        val saved = JSONArray(preferences.getString("history", "[]"))
+        List(saved.length()) { index ->
+            val item = saved.getJSONObject(index)
+            WebVisit(item.getString("url"), item.getString("title"))
+        }.filter { Uri.parse(it.url).isValidWebAddress() }.take(32)
+    }.getOrDefault(emptyList())
+
+    fun save(entries: List<WebVisit>) {
+        val saved = JSONArray()
+        entries.forEach { saved.put(JSONObject().put("url", it.url).put("title", it.title)) }
+        preferences.edit().putString("history", saved.toString()).apply()
+    }
+}
+
+private fun Uri.isValidWebAddress(): Boolean =
+    isWebSource() && host.orEmpty().matches(Regex("[\\p{L}0-9-]+(?:\\.[\\p{L}0-9-]+)+"))
+
+private fun String.webSearchKey(): String =
+    Normalizer.normalize(lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "")

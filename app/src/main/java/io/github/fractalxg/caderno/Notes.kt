@@ -42,6 +42,19 @@ internal data class Note(
         return copy(pages = newPages, sources = newSources)
     }
 
+    fun withoutPages(indices: Set<Int>): Note {
+        val keptPages = mutableListOf<List<PenStroke>>()
+        val keptSources = mutableMapOf<Int, PageSource>()
+        pages.forEachIndexed { index, strokes ->
+            if (index !in indices) {
+                sources[index]?.let { keptSources[keptPages.size] = it }
+                keptPages.add(strokes)
+            }
+        }
+        return if (keptPages.size == pages.size) this
+        else copy(pages = keptPages.ifEmpty { listOf(emptyList()) }, sources = keptSources)
+    }
+
     fun withPage(index: Int, strokes: List<PenStroke>): Note {
         require(index in 0..pages.size)
         val updatedPages = pages.toMutableList()
@@ -83,7 +96,8 @@ internal class NoteStore(context: Context) {
                 val source = entries.optJSONObject(key) ?: continue
                 val file = source.optString("file")
                 if (index in pages.indices && sourceFileName.matches(file)) {
-                    sources[index] = PageSource(file, source.optString("title", "Fonte importada"))
+                    sources[index] = PageSource(file, source.optString("title", "Fonte importada"),
+                        source.optDouble("aspect").toFloat().takeIf { it.isFinite() && it > 0f })
                 }
             }
         }
@@ -117,10 +131,25 @@ internal class NoteStore(context: Context) {
             }
             try {
                 val edit = preferences.edit()
+                val removed = mutableMapOf<String, Set<String>>()
                 for ((id, note) in inFlight) {
-                    if (note == null) edit.remove(id) else edit.putString(id, encode(note))
+                    if (note == null) {
+                        edit.remove(id)
+                    } else {
+                        if (noteIdPattern.matches(id)) {
+                            val previous = preferences.getString(id, null)?.let(::storedSourceNames).orEmpty()
+                            val remaining = note.sources.values.mapTo(mutableSetOf(), PageSource::file)
+                            val deleted = previous - remaining
+                            if (deleted.isNotEmpty()) removed[id] = deleted
+                        }
+                        edit.putString(id, encode(note))
+                    }
                 }
                 if (edit.commit()) {
+                    for ((id, files) in removed) {
+                        val directory = sourceDirectory(appContext, id)
+                        files.forEach { java.io.File(directory, it).delete() }
+                    }
                     for ((id, note) in inFlight) {
                         if (note == null && noteIdPattern.matches(id)) sourceDirectory(appContext, id).deleteRecursively()
                     }
@@ -173,7 +202,7 @@ private fun encode(note: Note): String {
     }
     val sources = JSONObject()
     note.sources.forEach { (index, source) ->
-        sources.put(index.toString(), JSONObject().put("file", source.file).put("title", source.title))
+        sources.put(index.toString(), JSONObject().put("file", source.file).put("title", source.title).put("aspect", source.aspect?.toDouble()))
     }
     return JSONObject().put("sources", sources).put("title", note.title).put("transcript", note.transcript)
         .put("pages", pages).put("updated", note.updated).put("paperType", note.paperType.name)
@@ -184,3 +213,9 @@ private fun JSONObject.readSpacing(key: String): Float =
     optDouble(key, 1.0).toFloat().takeIf { it in paperSpacingRange } ?: 1f
 private val noteIdPattern = Regex("[0-9a-f-]{36}")
 private val sourceFileName = Regex("[0-9a-f-]{36}\\.jpg")
+private fun storedSourceNames(raw: String): Set<String> = runCatching {
+    val sources = JSONObject(raw).optJSONObject("sources") ?: return emptySet()
+    sources.keys().asSequence().mapNotNull { key ->
+        sources.optJSONObject(key)?.optString("file")?.takeIf(sourceFileName::matches)
+    }.toSet()
+}.getOrDefault(emptySet())

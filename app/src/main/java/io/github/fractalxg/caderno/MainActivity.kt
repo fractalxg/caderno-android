@@ -252,10 +252,17 @@ private fun NoteEditor(
     val smoothing = smoothingByTool[kind.ordinal]
     var deleting by rememberSaveable { mutableStateOf(false) }
     var paperOpen by rememberSaveable { mutableStateOf(false) }
+    var deletePagesOpen by rememberSaveable { mutableStateOf(false) }
     var sourcesOpen by rememberSaveable { mutableStateOf(openSourcesInitially) }
     LaunchedEffect(Unit) { if (openSourcesInitially) onInitialSourceHandled() }
     var status by remember { mutableStateOf("") }
     val pager = rememberPagerState { note.pages.size + 1 }
+    val settled = pager.settledPage
+    val source = note.sources[settled]
+    val originalAspect = storedPageAspect(note.id, source)
+    val pageAspect = remember(originalAspect, note.pages, settled) {
+        fittedPageAspect(originalAspect, note.pages.getOrNull(settled).orEmpty())
+    }
     DisposableEffect(eraserSound) { onDispose { eraserSound?.stop() } }
     val dragging by pager.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(pager, pageSound, transcriptOpen) {
@@ -404,7 +411,7 @@ private fun NoteEditor(
                 }
                 HorizontalPager(
                     state = pager,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(PaperAspectRatio).clipToBounds()
+                    modifier = Modifier.fillMaxWidth().aspectRatio(pageAspect).clipToBounds()
                         .pageSoundOnTouch(pager, pageSound),
                     pageSpacing = 12.dp,
                     beyondViewportPageCount = 1
@@ -451,6 +458,11 @@ private fun NoteEditor(
                         scope.launch { pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(pager.pageCount - 1)) }
                     }) { Text("Próxima") }
                 }
+                TextButton(
+                    onClick = { deletePagesOpen = true },
+                    enabled = !pager.isScrollInProgress,
+                    modifier = Modifier.align(Alignment.End)
+                ) { Text("Excluir páginas") }
             }
         }
         if (status.isNotEmpty()) {
@@ -468,6 +480,20 @@ private fun NoteEditor(
             snapshotFlow { pager.pageCount }.first { it > index }
             pager.scrollToPage(index)
         }
+    }
+    if (deletePagesOpen) {
+        DeletePagesDialog(note, pager.settledPage, onDelete = { selection ->
+            val oldIndex = pager.settledPage
+            val total = (note.pages.size - selection.size).coerceAtLeast(1)
+            val target = (oldIndex - selection.count { it < oldIndex }).coerceIn(0, total - 1)
+            beforeErasure.clear()
+            update { it.withoutPages(selection) }
+            deletePagesOpen = false
+            scope.launch {
+                snapshotFlow { pager.pageCount }.first { it == total + 1 }
+                pager.scrollToPage(target)
+            }
+        }, onDismiss = { deletePagesOpen = false })
     }
     if (paperOpen) {
         PaperDialog(note.paperType, note.paperSpacing, onApply = { type, spacing ->
