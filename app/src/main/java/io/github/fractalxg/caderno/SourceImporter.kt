@@ -23,7 +23,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-internal data class PageSource(val file: String, val title: String, val aspect: Float? = null)
+internal data class PageSource(
+    val file: String, val title: String, val aspect: Float? = null, val fixedPaper: Boolean = false
+)
 
 internal fun sourceDirectory(context: Context, noteId: String) =
     File(File(context.filesDir, "source-pages"), noteId)
@@ -48,7 +50,7 @@ internal class SourceImporter(private val context: Context, noteId: String) {
     }
 
     suspend fun capture(bitmap: Bitmap, title: String): List<PageSource> =
-        batch { it.add(save(bitmap, title)) }
+        batch { it.add(save(bitmap, title).copy(fixedPaper = true)) }
 
     private suspend fun batch(block: suspend (MutableList<PageSource>) -> Unit): List<PageSource> {
         val created = mutableListOf<PageSource>()

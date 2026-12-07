@@ -102,7 +102,8 @@ private fun renderNotePage(context: Context, note: Note, index: Int, brush: InkB
     }
     try {
         val sourceAspect = source?.aspect ?: background?.let { it.width.toFloat() / it.height }
-        val height = (width / fittedPageAspect(sourceAspect, strokes)).roundToInt()
+        val aspect = if (source?.fixedPaper == true) PaperAspectRatio else fittedPageAspect(sourceAspect, strokes)
+        val height = (width / aspect).roundToInt()
         val bitmap = Bitmap.createBitmap(width.toInt(), height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(if (source == null) note.paperType.color.toArgb() else Color.WHITE)

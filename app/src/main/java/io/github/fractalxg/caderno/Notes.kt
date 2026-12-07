@@ -97,7 +97,8 @@ internal class NoteStore(context: Context) {
                 val file = source.optString("file")
                 if (index in pages.indices && sourceFileName.matches(file)) {
                     sources[index] = PageSource(file, source.optString("title", "Fonte importada"),
-                        source.optDouble("aspect").toFloat().takeIf { it.isFinite() && it > 0f })
+                        source.optDouble("aspect").toFloat().takeIf { it.isFinite() && it > 0f },
+                        fixedPaper = source.optBoolean("fixedPaper"))
                 }
             }
         }
@@ -202,7 +203,7 @@ private fun encode(note: Note): String {
     }
     val sources = JSONObject()
     note.sources.forEach { (index, source) ->
-        sources.put(index.toString(), JSONObject().put("file", source.file).put("title", source.title).put("aspect", source.aspect?.toDouble()))
+        sources.put(index.toString(), JSONObject().put("file", source.file).put("title", source.title).put("aspect", source.aspect?.toDouble()).put("fixedPaper", source.fixedPaper))
     }
     return JSONObject().put("sources", sources).put("title", note.title).put("transcript", note.transcript)
         .put("pages", pages).put("updated", note.updated).put("paperType", note.paperType.name)

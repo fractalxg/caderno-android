@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
@@ -223,12 +224,12 @@ private fun WebSourcePreview(
                         contentPadding = PaddingValues(horizontal = 12.dp)) { Text("+") }
                 }
                 if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
-                else Text("Role ou dê zoom para enquadrar o trecho que será salvo.",
+                else Text("Role ou dê zoom dentro da prévia para enquadrar o trecho na folha.",
                     style = MaterialTheme.typography.bodySmall)
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
                     AndroidView(
-                        modifier = Modifier.matchParentSize().clipToBounds(),
+                        modifier = Modifier.align(Alignment.Center).aspectRatio(PaperAspectRatio).clipToBounds(),
                         factory = { context ->
                             WebView(context).apply {
                                 settings.useWideViewPort = true

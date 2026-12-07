@@ -246,7 +246,13 @@ private fun Notebook(
                                 }
                             }
                         ) {
-                            Text(if (extension == "zip") "${format.title} · imagens em ZIP" else format.title)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                val icon = if (format == NoteExportFormat.PDF) R.drawable.ic_source_file
+                                    else R.drawable.ic_source_image
+                                Icon(painterResource(icon), contentDescription = null)
+                                Text(if (extension == "zip") "${format.title} · imagens em ZIP" else format.title)
+                            }
                         }
                     }
                 }
@@ -302,8 +308,16 @@ private fun Library(
             val label = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(note.updated))
             Card(onClick = { onOpen(note) }, enabled = !busy, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconButton(enabled = !busy, onClick = { onExport(note) }) {
+                            Icon(painterResource(R.drawable.ic_export_note), contentDescription = "Exportar nota")
+                        }
+                        IconButton(enabled = !busy, onClick = { onDelete(note) }) {
+                            Icon(painterResource(R.drawable.ic_delete_note), contentDescription = "Excluir nota")
+                        }
+                    }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(note.displayTitle, style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -312,21 +326,13 @@ private fun Library(
                         }
                         Text(label, style = MaterialTheme.typography.bodySmall)
                     }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally,
+                    Column(Modifier.widthIn(min = 64.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(painterResource(note.paperType.icon), contentDescription = note.paperType.title,
                             tint = MaterialTheme.colorScheme.primary)
                         val filled = note.filledPageCount
                         Text(if (filled == 1) "1 página" else "$filled páginas",
                             style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
-                    IconButton(enabled = !busy, onClick = { onExport(note) }) {
-                        Icon(painterResource(R.drawable.ic_export_note), contentDescription = "Exportar nota")
-                    }
-                    IconButton(enabled = !busy, onClick = { onDelete(note) }) {
-                        Icon(painterResource(R.drawable.ic_delete_note), contentDescription = "Excluir nota")
                     }
                 }
             }
@@ -364,8 +370,9 @@ private fun NoteEditor(
     val settled = pager.settledPage
     val source = note.sources[settled]
     val originalAspect = storedPageAspect(note.id, source)
-    val pageAspect = remember(originalAspect, note.pages, settled) {
-        fittedPageAspect(originalAspect, note.pages.getOrNull(settled).orEmpty())
+    val pageAspect = remember(originalAspect, source?.fixedPaper, note.pages, settled) {
+        if (source?.fixedPaper == true) PaperAspectRatio
+        else fittedPageAspect(originalAspect, note.pages.getOrNull(settled).orEmpty())
     }
     DisposableEffect(eraserSound) { onDispose { eraserSound?.stop() } }
     val dragging by pager.interactionSource.collectIsDraggedAsState()
