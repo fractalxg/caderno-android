@@ -1,5 +1,7 @@
 package io.github.fractalxg.caderno
 
+import android.app.Activity
+import android.content.Intent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.media.AudioManager
@@ -7,6 +9,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
@@ -52,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -127,6 +132,37 @@ private fun Notebook(
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var creating by rememberSaveable { mutableStateOf(false) }
     var importOnOpen by rememberSaveable { mutableStateOf(false) }
+    var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var exportId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingExport by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingFormat by rememberSaveable { mutableStateOf<String?>(null) }
+    var exporting by remember { mutableStateOf(false) }
+    val messages = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val destination = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val chosen = notes.find { it.id == pendingExport }
+        val format = NoteExportFormat.entries.find { it.name == pendingFormat }
+        val uri = result.data?.data
+        pendingExport = null
+        pendingFormat = null
+        if (result.resultCode == Activity.RESULT_OK && chosen != null && format != null && uri != null) {
+            exporting = true
+            scope.launch {
+                val message = try {
+                    exportNote(context, chosen, format, uri)
+                    "Nota exportada."
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    "Não foi possível exportar a nota."
+                } finally {
+                    exporting = false
+                }
+                messages.showSnackbar(message)
+            }
+        }
+    }
     val note = notes.find { it.id == selected }
     BackHandler(note != null) { selected = null }
 
@@ -140,7 +176,9 @@ private fun Notebook(
     Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
         val content = Modifier.widthIn(max = 680.dp).fillMaxWidth()
         if (note == null) {
-            Library(notes.sortedByDescending(Note::updated), content, onOpen = { selected = it.id }, onAppearance = onAppearance) {
+            Library(notes.sortedByDescending(Note::updated), content, onOpen = { selected = it.id },
+                onAppearance = onAppearance, busy = exporting || pendingExport != null,
+                onExport = { exportId = it.id }, onDelete = { deleteId = it.id }) {
                 creating = true
             }
         } else {
@@ -160,6 +198,61 @@ private fun Notebook(
                 })
             }
         }
+        SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))
+    }
+    notes.find { it.id == deleteId }?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteId = null },
+            title = { Text("Excluir nota?") },
+            text = { Text("As páginas e anotações de “${target.displayTitle}” serão apagadas.") },
+            dismissButton = { TextButton(onClick = { deleteId = null }) { Text("Cancelar") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    store.delete(target.id)
+                    notes.removeAll { it.id == target.id }
+                    deleteId = null
+                }) { Text("Excluir") }
+            }
+        )
+    }
+    notes.find { it.id == exportId }?.let { target ->
+        AlertDialog(
+            onDismissRequest = { exportId = null },
+            title = { Text("Exportar nota") },
+            text = {
+                Column {
+                    for (format in NoteExportFormat.entries) {
+                        val extension = format.outputExtension(target.pages.size)
+                        TextButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                exportId = null
+                                pendingExport = target.id
+                                pendingFormat = format.name
+                                val stem = target.displayTitle.map { character ->
+                                    if (character in "/\\:*?\"<>|" || character.isISOControl()) '_' else character
+                                }.joinToString("").trim().trim('.').take(100).ifBlank { "Nota" }
+                                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    type = format.outputMime(target.pages.size)
+                                    putExtra(Intent.EXTRA_TITLE, "$stem.$extension")
+                                }
+                                try {
+                                    destination.launch(intent)
+                                } catch (_: android.content.ActivityNotFoundException) {
+                                    pendingExport = null
+                                    pendingFormat = null
+                                    scope.launch { messages.showSnackbar("Nenhum seletor de arquivos disponível.") }
+                                }
+                            }
+                        ) {
+                            Text(if (extension == "zip") "${format.title} · imagens em ZIP" else format.title)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { exportId = null }) { Text("Cancelar") } }
+        )
     }
     if (creating) {
         fun create(type: PaperType, spacing: PaperSpacing, addSource: Boolean) {
@@ -176,7 +269,10 @@ private fun Notebook(
 }
 
 @Composable
-private fun Library(notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Unit, onAppearance: () -> Unit, onNew: () -> Unit) {
+private fun Library(
+    notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Unit, onAppearance: () -> Unit,
+    busy: Boolean, onExport: (Note) -> Unit, onDelete: (Note) -> Unit, onNew: () -> Unit
+) {
     LazyColumn(
         modifier.fillMaxHeight(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
@@ -204,7 +300,7 @@ private fun Library(notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Uni
         }
         items(notes, key = Note::id) { note ->
             val label = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(note.updated))
-            Card(onClick = { onOpen(note) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
+            Card(onClick = { onOpen(note) }, enabled = !busy, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -223,6 +319,14 @@ private fun Library(notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Uni
                         val filled = note.filledPageCount
                         Text(if (filled == 1) "1 página" else "$filled páginas",
                             style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+                    IconButton(enabled = !busy, onClick = { onExport(note) }) {
+                        Icon(painterResource(R.drawable.ic_export_note), contentDescription = "Exportar nota")
+                    }
+                    IconButton(enabled = !busy, onClick = { onDelete(note) }) {
+                        Icon(painterResource(R.drawable.ic_delete_note), contentDescription = "Excluir nota")
                     }
                 }
             }

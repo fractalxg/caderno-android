@@ -30,8 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Path as GuidePath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -456,31 +454,41 @@ internal fun Modifier.paperGuides(
 ): Modifier {
     if (type == PaperType.BLANK) return this
     return drawWithCache {
-        val guides = GuidePath()
-        val width = size.width
-        val guideWidth = if (referenceWidth == Dp.Unspecified) width else referenceWidth.toPx()
-        val color = if (type == PaperType.LINED) Color(0xFFE8E3D7) else Color(0xFFBDB5A4)
+        val guideWidth = if (referenceWidth == Dp.Unspecified) size.width else referenceWidth.toPx()
+        val guides = paperGuidePath(type, spacingFactor, size.width, size.height, guideWidth, density)
+        val paint = paperGuidePaint(type)
+        onDrawBehind { drawIntoCanvas { it.nativeCanvas.drawPath(guides, paint) } }
+    }
+}
 
-        if (width > 0f && type == PaperType.LINED) {
-            val spacing = guideWidth / 14f * spacingFactor
-            val margin = 13.dp.toPx().coerceAtMost(width / 2f)
-            for (row in 1..(size.height / spacing).toInt()) {
+internal fun paperGuidePaint(type: PaperType) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = if (type == PaperType.LINED) 0xFFE8E3D7.toInt() else 0xFFBDB5A4.toInt()
+}
+
+internal fun paperGuidePath(
+    type: PaperType, factor: Float, width: Float, height: Float, referenceWidth: Float, density: Float
+): Path {
+    val path = Path()
+    if (type == PaperType.BLANK || width <= 0f || referenceWidth <= 0f) return path
+    if (type == PaperType.LINED) {
+        val spacing = referenceWidth / 14f * factor
+        val margin = (13f * density).coerceAtMost(width / 2f)
+        for (row in 1..(height / spacing).toInt()) {
+            val y = row * spacing
+            path.addRect(margin, y, width - margin, y + density, Path.Direction.CW)
+        }
+    } else {
+        val spacing = referenceWidth / 21f * factor
+        val radius = 0.8f * density
+        val columns = ((width / spacing).toInt() - 1).coerceAtLeast(1)
+        val left = (width - (columns - 1) * spacing) / 2f
+        for (row in 1..(height / spacing).toInt()) {
+            for (column in 0 until columns) {
+                val x = left + column * spacing
                 val y = row * spacing
-                guides.addRect(Rect(margin, y, width - margin, y + 1.dp.toPx()))
-            }
-        } else if (width > 0f) {
-            val spacing = guideWidth / 21f * spacingFactor
-            val radius = 0.8.dp.toPx()
-            val columns = ((width / spacing).toInt() - 1).coerceAtLeast(1)
-            val left = (width - (columns - 1) * spacing) / 2f
-            for (row in 1..(size.height / spacing).toInt()) {
-                for (column in 0 until columns) {
-                    val x = left + column * spacing
-                    val y = row * spacing
-                    guides.addOval(Rect(x - radius, y - radius, x + radius, y + radius))
-                }
+                path.addCircle(x, y, radius, Path.Direction.CW)
             }
         }
-        onDrawBehind { drawPath(guides, color) }
     }
+    return path
 }
