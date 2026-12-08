@@ -27,7 +27,20 @@ import kotlinx.coroutines.withContext
 
 internal data class PageSource(
     val file: String, val title: String, val aspect: Float? = null, val fixedPaper: Boolean = false
-)
+) {
+    val displayTitle: String
+        get() {
+            val extension = title.substringBefore(" · ").substringAfterLast('.', "").lowercase()
+            return when {
+                title == "Foto" -> "Foto capturada"
+                fixedPaper && !title.startsWith("Página web") -> "Página web · $title"
+                extension in listOf("png", "jpg", "jpeg", "webp", "heic", "heif", "gif", "bmp", "avif") ->
+                    "Imagem importada · $title"
+                extension in listOf("pdf", "txt", "md", "csv") -> "Arquivo importado · $title"
+                else -> title
+            }
+        }
+}
 
 internal fun sourceDirectory(context: Context, noteId: String) =
     File(File(context.filesDir, "source-pages"), noteId)
@@ -49,7 +62,7 @@ internal class SourceImporter(private val context: Context, noteId: String) {
         when {
             mime.startsWith("image/") -> {
                 val bitmap = image(uri) ?: throw IOException("Não foi possível abrir a imagem.")
-                output.add(save(bitmap, name))
+                output.add(save(bitmap, "Imagem importada · $name"))
             }
             mime == "application/pdf" || name.endsWith(".pdf", true) -> pdf(uri, name, selectedPages, output)
             mime.startsWith("text/") || listOf(".txt", ".md", ".csv").any { name.endsWith(it, true) } ->
@@ -59,13 +72,13 @@ internal class SourceImporter(private val context: Context, noteId: String) {
     }
 
     suspend fun capture(bitmap: Bitmap, title: String): List<PageSource> =
-        batch { it.add(save(bitmap, title).copy(fixedPaper = true)) }
+        batch { it.add(save(bitmap, if (title == "Página web") title else "Página web · $title").copy(fixedPaper = true)) }
 
     fun readPhoto(uri: Uri, maxSide: Int = 1800): Bitmap =
         image(uri, maxSide) ?: throw IOException("Não foi possível abrir a foto.")
 
     suspend fun importPhoto(uri: Uri): List<PageSource> = batch { output ->
-        output.add(save(readPhoto(uri), "Foto"))
+        output.add(save(readPhoto(uri), "Foto capturada"))
     }
 
     private fun stagedScan(name: String): File = File(File(context.cacheDir, "scan-review"), name)
@@ -185,7 +198,7 @@ internal class SourceImporter(private val context: Context, noteId: String) {
                         bitmap.eraseColor(Color.WHITE)
                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         bitmap.setHasAlpha(false)
-                        save(bitmap, "$title · ${index + 1}/${pdf.pageCount}")
+                        save(bitmap, "Arquivo importado · $title · ${index + 1}/${pdf.pageCount}")
                     } finally {
                         if (!bitmap.isRecycled) bitmap.recycle()
                     }
@@ -271,7 +284,7 @@ internal class SourceImporter(private val context: Context, noteId: String) {
             canvas.translate(margin.toFloat(), (margin - top).toFloat())
             layout.draw(canvas)
             bitmap.setHasAlpha(false)
-            result.add(save(bitmap, "$title · ${result.size + 1}"))
+            result.add(save(bitmap, "Arquivo importado · $title · ${result.size + 1}"))
             first = end
         }
     }

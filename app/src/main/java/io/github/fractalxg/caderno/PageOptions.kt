@@ -68,7 +68,7 @@ internal fun DeletePagesDialog(note: Note, initialPage: Int, onDelete: (Set<Int>
                             Checkbox(checked, onCheckedChange = null, modifier = Modifier.padding(end = 12.dp))
                             Column {
                                 Text("Página ${index + 1}")
-                                val description = note.sources[index]?.title
+                                val description = note.sources[index]?.displayTitle
                                     ?: if (note.pages[index].isEmpty()) "Em branco" else "Anotações"
                                 Text(description, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                             }

@@ -150,6 +150,7 @@ private fun Notebook(
     var importOnOpen by rememberSaveable { mutableStateOf(false) }
     var trashOpen by rememberSaveable { mutableStateOf(false) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var renameId by rememberSaveable { mutableStateOf<String?>(null) }
     var exportId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingExport by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingFormat by rememberSaveable { mutableStateOf<String?>(null) }
@@ -204,7 +205,7 @@ private fun Notebook(
                     store.save(pinned)
                 }, onTrash = { trashOpen = true },
                 onAppearance = onAppearance, busy = copying || exporting || pendingExport != null,
-                onExport = { exportId = it.id }, onDelete = { deleteId = it.id },
+                onExport = { exportId = it.id }, onDelete = { deleteId = it.id }, onRename = { renameId = it.id },
                 onCopy = { original ->
                     copying = true
                     scope.launch {
@@ -254,6 +255,26 @@ private fun Notebook(
                     deleteId = null
                 }) { Text("Excluir") }
             }
+        )
+    }
+    notes.find { it.id == renameId && it.trashedAt == 0L }?.let { target ->
+        var title by rememberSaveable(target.id) { mutableStateOf(target.title) }
+        fun rename() {
+            val edited = title.trim()
+            if (edited != target.title) save(target.copy(title = edited))
+            renameId = null
+        }
+        AlertDialog(
+            onDismissRequest = { renameId = null },
+            title = { Text("Editar título") },
+            text = {
+                OutlinedTextField(
+                    value = title, onValueChange = { title = it }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("Título da nota") }
+                )
+            },
+            confirmButton = { TextButton(onClick = ::rename) { Text("Salvar") } },
+            dismissButton = { TextButton(onClick = { renameId = null }) { Text("Cancelar") } }
         )
     }
     notes.find { it.id == exportId }?.let { target ->
@@ -326,7 +347,7 @@ private fun Notebook(
 private fun Library(
     notes: List<Note>, modifier: Modifier, updates: UpdateControls, hasTrash: Boolean, onOpen: (Note) -> Unit, onAppearance: () -> Unit,
     busy: Boolean, onExport: (Note) -> Unit, onDelete: (Note) -> Unit, onCopy: (Note) -> Unit,
-    onBookmark: (Note) -> Unit, onTrash: () -> Unit, onNew: () -> Unit
+    onRename: (Note) -> Unit, onBookmark: (Note) -> Unit, onTrash: () -> Unit, onNew: () -> Unit
 ) {
     Box(modifier.fillMaxHeight()) {
         LazyColumn(
@@ -385,6 +406,9 @@ private fun Library(
                                 Icon(painterResource(R.drawable.ic_note_menu), contentDescription = "Opções da nota")
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(text = { Text("Editar título") },
+                                    leadingIcon = { Icon(painterResource(R.drawable.ic_pencil), null) },
+                                    onClick = { menuOpen = false; onRename(note) })
                                 DropdownMenuItem(text = { Text("Exportar") },
                                     leadingIcon = { Icon(painterResource(R.drawable.ic_export_note), null) },
                                     onClick = { menuOpen = false; onExport(note) })
@@ -572,10 +596,8 @@ private fun NoteEditor(
                     Text("Pesquisar trecho grifado", maxLines = 1)
                 }
             }
-            ActiveTool(kind, eraseMode, inkColor) { colorOpen = true }
-            note.sources[pager.currentPage]?.takeUnless { it.fixedPaper }?.let { source ->
-                Text(source.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelLarge)
+            ActiveTool(kind, eraseMode, inkColor, note.sources[pager.currentPage]?.displayTitle) {
+                colorOpen = true
             }
             HorizontalPager(
                 state = pager,
@@ -732,7 +754,7 @@ private fun BrushPreview(kind: BrushKind, width: Float, inkColor: Int, intensity
     }
 }
 @Composable
-private fun ActiveTool(kind: BrushKind, erasing: Boolean, inkColor: Int, onPickColor: () -> Unit) {
+private fun ActiveTool(kind: BrushKind, erasing: Boolean, inkColor: Int, sourceTitle: String?, onPickColor: () -> Unit) {
     val name = if (erasing) "Borracha" else kind.title
     val detail = if (erasing) "Esfregue para apagar aos poucos" else when (kind) {
         BrushKind.PENCIL -> "Grafite com textura"
@@ -746,7 +768,8 @@ private fun ActiveTool(kind: BrushKind, erasing: Boolean, inkColor: Int, onPickC
             Icon(painterResource(if (erasing) R.drawable.ic_eraser else kind.icon), contentDescription = null)
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.titleSmall)
-                Text(detail, style = MaterialTheme.typography.bodySmall)
+                Text(sourceTitle ?: detail, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
             }
             if (!erasing) {
                 OutlinedButton(onClick = onPickColor, contentPadding = PaddingValues(horizontal = 11.dp)) {
