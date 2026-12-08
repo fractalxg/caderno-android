@@ -119,9 +119,10 @@ internal fun renderNotePage(
         if (!contentOnly) canvas.drawColor(if (source == null) paper.type.color.toArgb() else Color.WHITE)
         if (background != null) {
             val scale = minOf(width / background.width, height.toFloat() / background.height)
-            val imageWidth = background.width * scale
+            val imageWidth = if (source?.fixedPaper == true) width else background.width * scale
+            val imageHeight = if (source?.fixedPaper == true) height.toFloat() else background.height * scale
             val left = (width - imageWidth) / 2f
-            canvas.drawBitmap(background, null, RectF(left, 0f, left + imageWidth, background.height * scale),
+            canvas.drawBitmap(background, null, RectF(left, 0f, left + imageWidth, imageHeight),
                 Paint(Paint.FILTER_BITMAP_FLAG))
         } else if (!contentOnly) {
             val guides = paperGuidePath(paper.type, paper.spacing.forType(paper.type),

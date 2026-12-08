@@ -251,7 +251,8 @@ internal fun Paper(
         val pixelSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
         background?.let { page ->
             val scale = minOf(size.width / page.width, size.height / page.height)
-            val fitted = IntSize((page.width * scale).roundToInt(), (page.height * scale).roundToInt())
+            val fitted = if (source?.fixedPaper == true) pixelSize
+                else IntSize((page.width * scale).roundToInt(), (page.height * scale).roundToInt())
             drawImage(page, dstOffset = IntOffset((pixelSize.width - fitted.width) / 2, 0), dstSize = fitted, filterQuality = FilterQuality.High)
         }
         val image = cache.update(regularStrokes, pixelSize, density)

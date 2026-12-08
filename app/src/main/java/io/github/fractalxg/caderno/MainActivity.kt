@@ -573,7 +573,7 @@ private fun NoteEditor(
                 }
             }
             ActiveTool(kind, eraseMode, inkColor) { colorOpen = true }
-            note.sources[pager.currentPage]?.let { source ->
+            note.sources[pager.currentPage]?.takeUnless { it.fixedPaper }?.let { source ->
                 Text(source.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelLarge)
             }

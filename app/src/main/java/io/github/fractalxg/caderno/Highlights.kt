@@ -47,12 +47,15 @@ private data class HighlightFragment(val index: Int, val stroke: PenStroke) {
     val top = stroke.points.minOf { it.y }
     val bottom = stroke.points.maxOf { it.y }
 
-    fun sameLine(other: HighlightFragment): Boolean {
+    fun closeTo(other: HighlightFragment): Boolean {
         val centerGap = kotlin.math.abs((top + bottom - other.top - other.bottom) / 2f)
         val tolerance = 0.016f + minOf(bottom - top, other.bottom - other.top, 0.025f) * 0.35f
         val horizontalOverlap = minOf(right, other.right) - maxOf(left, other.left)
         val verticalGap = maxOf(top, other.top) - minOf(bottom, other.bottom)
-        return centerGap <= tolerance || (horizontalOverlap >= 0.01f && verticalGap <= 0f)
+        val shorterWidth = minOf(right - left, other.right - other.left)
+        val consecutiveLines = centerGap <= 0.066f && verticalGap <= 0.055f &&
+            horizontalOverlap >= maxOf(0.012f, shorterWidth * 0.32f)
+        return centerGap <= tolerance || (horizontalOverlap >= 0.01f && verticalGap <= 0f) || consecutiveLines
     }
 }
 
@@ -74,7 +77,7 @@ internal fun groupedHighlights(page: Int, strokes: List<PenStroke>): List<Highli
     fragments.forEachIndexed { index, fragment ->
         nearby.removeAll { fragments[it].right + maxWordGap < fragment.left }
         for (candidate in nearby) {
-            if (fragment.sameLine(fragments[candidate])) parents[root(index)] = root(candidate)
+            if (fragment.closeTo(fragments[candidate])) parents[root(index)] = root(candidate)
         }
         nearby.add(index)
     }
@@ -179,7 +182,7 @@ private fun HighlightPreview(note: Note, excerpt: HighlightExcerpt, time: String
             preview?.let {
                 Image(it, contentDescription = "Prévia do trecho grifado",
                     modifier = Modifier.fillMaxWidth()
-                        .aspectRatio((it.width.toFloat() / it.height).coerceIn(1.8f, 10f)),
+                        .aspectRatio((it.width.toFloat() / it.height).coerceIn(1f, 16f)),
                     filterQuality = FilterQuality.High)
             }
         }
