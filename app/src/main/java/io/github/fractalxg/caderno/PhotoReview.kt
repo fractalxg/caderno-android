@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import java.io.File
@@ -36,10 +38,10 @@ private data class ScanPreview(val corners: List<Offset>, val image: Result<Bitm
 
 @Composable
 internal fun PhotoReviewDialog(
-    name: String, importer: SourceImporter, onImport: (List<Offset>?) -> Unit, onDismiss: () -> Unit
+    name: String, importer: SourceImporter, autoScan: Boolean = false, onImport: (List<Offset>?) -> Unit, onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var mode by rememberSaveable(name) { mutableStateOf(PhotoReviewMode.PHOTO) }
+    var mode by rememberSaveable(name) { mutableStateOf(if (autoScan) PhotoReviewMode.SCANNED else PhotoReviewMode.PHOTO) }
     var savedCorners by rememberSaveable(name) { mutableStateOf<FloatArray?>(null) }
     val photo by produceState<Result<Bitmap>?>(null, name) {
         value = withContext(Dispatchers.IO) { runCatching { importer.readPhoto(cameraUri(context, name)) } }
@@ -62,8 +64,12 @@ internal fun PhotoReviewDialog(
     val shown = if (mode == PhotoReviewMode.SCANNED) corrected?.image?.getOrNull() else bitmap
     val preview = remember(shown) { shown?.asImageBitmap() }
 
+    val largePreview = mode != PhotoReviewMode.PHOTO
+    val maxPreviewHeight = if (largePreview) (LocalConfiguration.current.screenHeightDp * 0.69f).dp else 360.dp
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = if (largePreview) Modifier.fillMaxWidth(0.96f) else Modifier,
+        properties = DialogProperties(usePlatformDefaultWidth = !largePreview),
         title = { Text(when (mode) {
             PhotoReviewMode.PHOTO -> "Revisar foto"
             PhotoReviewMode.SCANNED -> "Documento escaneado"
@@ -81,7 +87,7 @@ internal fun PhotoReviewDialog(
                             Text(if (corners == null) "As bordas não foram encontradas. Arraste os quatro pontos até os cantos do papel."
                                 else "Arraste os quatro pontos até os cantos do papel.")
                         }
-                        BoxWithConstraints(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                        BoxWithConstraints(Modifier.fillMaxWidth().heightIn(max = maxPreviewHeight)) {
                             val aspect = shown.width.toFloat() / shown.height
                             val fitWidth = minOf(maxWidth, maxHeight * aspect)
                             Box(Modifier.width(fitWidth).aspectRatio(aspect)

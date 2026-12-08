@@ -55,7 +55,11 @@ internal fun detectDocumentCorners(photo: Bitmap): List<Offset>? {
         val color = colors[index]
         (Color.red(color) * 54 + Color.green(color) * 183 + Color.blue(color) * 19) shr 8
     }
-    val threshold = maxOf(128, otsuThreshold(luminance) + 1)
+    return detectDocumentCorners(luminance, width, height)
+}
+
+internal fun detectDocumentCorners(luminance: IntArray, width: Int, height: Int): List<Offset>? {
+    val threshold = maxOf(112, otsuThreshold(luminance) + 1)
     val visited = BooleanArray(luminance.size)
     val queue = IntArray(luminance.size)
     var bestSize = 0

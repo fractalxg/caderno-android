@@ -74,6 +74,14 @@ internal class SourceImporter(private val context: Context, noteId: String) {
         output.add(save(prepared, if (corners == null) "Foto" else "Documento escaneado"))
     }
 
+    suspend fun importScannedPages(pages: List<Uri>): List<PageSource> = batch { output ->
+        pages.forEachIndexed { index, uri ->
+            currentCoroutineContext().ensureActive()
+            val title = if (pages.size == 1) "Documento escaneado" else "Documento escaneado · ${index + 1}/${pages.size}"
+            output.add(save(readPhoto(uri), title))
+        }
+    }
+
     private suspend fun batch(block: suspend (MutableList<PageSource>) -> Unit): List<PageSource> {
         val created = mutableListOf<PageSource>()
         try {

@@ -1,9 +1,10 @@
 package io.github.fractalxg.caderno
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.Context
-import android.content.ClipData
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Handler
@@ -17,7 +18,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -36,10 +39,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.IOException
 import java.text.Normalizer
 import java.util.Locale
-import android.content.ActivityNotFoundException
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
@@ -47,11 +54,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
 
 @Composable
 internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit, onImport: (List<PageSource>) -> Unit) {
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val importer = remember(context, noteId) { SourceImporter(context.applicationContext, noteId) }
     val scope = rememberCoroutineScope()
     val latestImport by rememberUpdatedState(onImport)
@@ -60,7 +69,11 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
     var message by remember { mutableStateOf<String?>(null) }
     var pickedDocument by rememberSaveable { mutableStateOf<String?>(null) }
     var pdfInfo by remember { mutableStateOf<PdfInfo?>(null) }
-    var pendingCamera by rememberSaveable { mutableStateOf<String?>(null) }
+    var preparingScanner by remember { mutableStateOf(false) }
+    var scannerUnavailable by remember { mutableStateOf(false) }
+    var cameraMode by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var requestedCamera by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var reviewAsScan by rememberSaveable { mutableStateOf(false) }
     var reviewCamera by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun save(work: suspend () -> List<PageSource>) {
@@ -79,29 +92,76 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
         }
     }
 
-    val cameraContract = remember {
-        object : ActivityResultContracts.TakePicture() {
-            override fun createIntent(context: Context, input: Uri): Intent =
-                super.createIntent(context, input).apply {
-                    clipData = ClipData.newRawUri("Foto", input)
-                    addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) cameraMode = requestedCamera
+        else message = "Permita o acesso à câmera para tirar uma foto."
+        requestedCamera = null
+    }
+    fun openCamera(scanning: Boolean) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            cameraMode = scanning
+        } else {
+            requestedCamera = scanning
+            cameraPermission.launch(Manifest.permission.CAMERA)
         }
     }
-    val camera = rememberLauncherForActivityResult(cameraContract) { captured ->
-        val name = pendingCamera
-        pendingCamera = null
-        if (name != null) {
-            if (captured && cameraFile(context, name).length() > 0) {
-                reviewCamera = name
-            } else {
-                cameraFile(context, name).delete()
-                if (captured) message = "A câmera não salvou a foto."
+    val owner = activity as? LifecycleOwner
+    val capturingScan = cameraMode
+    if (owner != null && capturingScan != null) {
+        RearCameraDialog(owner, scanning = capturingScan, onCaptured = { name ->
+            cameraMode = null
+            reviewAsScan = capturingScan
+            reviewCamera = name
+        }, onDismiss = { cameraMode = null })
+    }
+
+    val scanner = remember {
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true)
+            .setPageLimit(12)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build()
+        GmsDocumentScanning.getClient(options)
+    }
+    val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val pages = GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pages.orEmpty()
+            if (pages.isEmpty()) message = "O scanner não retornou páginas."
+            else save { importer.importScannedPages(pages.map { it.imageUri }) }
+        } else if (result.data?.hasExtra(ActivityResultContracts.StartIntentSenderForResult.EXTRA_SEND_INTENT_EXCEPTION) == true) {
+            scannerUnavailable = true
+        }
+    }
+    fun openScanner() {
+        val host = activity
+        if (host == null || preparingScanner) return
+        preparingScanner = true
+        scope.launch {
+            try {
+                val request = suspendCancellableCoroutine<IntentSenderRequest> { continuation ->
+                    scanner.getStartScanIntent(host)
+                        .addOnSuccessListener { sender ->
+                            if (continuation.isActive) continuation.resume(IntentSenderRequest.Builder(sender).build())
+                        }
+                        .addOnFailureListener { failure ->
+                            if (continuation.isActive) continuation.resumeWithException(failure)
+                        }
+                        .addOnCanceledListener { continuation.cancel() }
+                }
+                scanLauncher.launch(request)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                scannerUnavailable = true
+            } finally {
+                preparingScanner = false
             }
         }
     }
+
     reviewCamera?.let { name ->
-        PhotoReviewDialog(name, importer, onImport = { corners ->
+        PhotoReviewDialog(name, importer, autoScan = reviewAsScan, onImport = { corners ->
             reviewCamera = null
             save {
                 try {
@@ -161,17 +221,15 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
                     }, modifier = Modifier.fillMaxWidth()) { SourceOption(R.drawable.ic_source_image, "Imagem") }
                     OutlinedButton(onClick = {
                         onDismiss()
-                        val name = "foto-${java.util.UUID.randomUUID()}.jpg"
-                        try {
-                            pendingCamera = name
-                            camera.launch(cameraUri(context, name))
-                        } catch (_: ActivityNotFoundException) {
-                            pendingCamera = null
-                            message = "Nenhum aplicativo de câmera está disponível."
-                        } catch (_: Exception) {
-                            pendingCamera = null
-                            message = "Não foi possível abrir a câmera."
-                        }
+                        openCamera(scanning = true)
+                    }, modifier = Modifier.fillMaxWidth()) { SourceOption(R.drawable.ic_source_scan, "Escanear documento") }
+                    OutlinedButton(onClick = {
+                        onDismiss()
+                        openScanner()
+                    }, modifier = Modifier.fillMaxWidth()) { SourceOption(R.drawable.ic_source_scan, "Scanner avançado") }
+                    OutlinedButton(onClick = {
+                        onDismiss()
+                        openCamera(scanning = false)
                     }, modifier = Modifier.fillMaxWidth()) { SourceOption(R.drawable.ic_source_camera, "Tirar uma foto") }
                     OutlinedButton(onClick = {
                         onDismiss()
@@ -189,6 +247,19 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
             web = false
             save { importer.capture(bitmap, title) }
         })
+    }
+    if (preparingScanner) {
+        AlertDialog(onDismissRequest = {}, title = { Text("Preparando scanner") },
+            text = { Column {
+                Text("Na primeira vez, o Google Play Services pode baixar o scanner.")
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
+            } }, confirmButton = {})
+    }
+    if (scannerUnavailable) {
+        AlertDialog(onDismissRequest = { scannerUnavailable = false }, title = { Text("Scanner indisponível") },
+            text = { Text("Use a câmera e a digitalização do Caderno para continuar.") },
+            confirmButton = { TextButton(onClick = { scannerUnavailable = false; openCamera(scanning = true) }) { Text("Usar câmera") } },
+            dismissButton = { TextButton(onClick = { scannerUnavailable = false }) { Text("Cancelar") } })
     }
     if (busy) {
         AlertDialog(onDismissRequest = {}, title = { Text("Importando fonte") },
