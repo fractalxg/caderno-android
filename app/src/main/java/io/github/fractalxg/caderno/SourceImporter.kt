@@ -6,8 +6,11 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import androidx.compose.ui.geometry.Offset
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
@@ -59,6 +62,18 @@ internal class SourceImporter(private val context: Context, noteId: String) {
     suspend fun capture(bitmap: Bitmap, title: String): List<PageSource> =
         batch { it.add(save(bitmap, title).copy(fixedPaper = true)) }
 
+    fun readPhoto(uri: Uri): Bitmap = image(uri) ?: throw IOException("Não foi possível abrir a foto.")
+
+    suspend fun importPhoto(uri: Uri, corners: List<Offset>?): List<PageSource> = batch { output ->
+        val photo = readPhoto(uri)
+        val prepared = if (corners == null) photo else try {
+            flattenDocument(photo, corners)
+        } finally {
+            photo.recycle()
+        }
+        output.add(save(prepared, if (corners == null) "Foto" else "Documento escaneado"))
+    }
+
     private suspend fun batch(block: suspend (MutableList<PageSource>) -> Unit): List<PageSource> {
         val created = mutableListOf<PageSource>()
         try {
@@ -93,7 +108,26 @@ internal class SourceImporter(private val context: Context, noteId: String) {
         while (maxOf(options.outWidth, options.outHeight) / sample > 1800) sample *= 2
         options.inJustDecodeBounds = false
         options.inSampleSize = sample
-        return resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) } ?: return null
+        val orientation = runCatching {
+            resolver.openInputStream(uri)?.use {
+                ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            }
+        }.getOrNull()
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.setRotate(90f); matrix.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+            ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.setRotate(270f); matrix.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
+        }
+        if (matrix.isIdentity) return bitmap
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
+            if (it !== bitmap) bitmap.recycle()
+        }
     }
 
     suspend fun inspectPdf(uri: Uri): PdfInfo? = withContext(Dispatchers.IO) {

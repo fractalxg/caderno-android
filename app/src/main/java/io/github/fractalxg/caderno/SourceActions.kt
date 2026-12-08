@@ -2,6 +2,8 @@ package io.github.fractalxg.caderno
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.ClipData
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Handler
@@ -37,6 +39,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import java.io.IOException
 import java.text.Normalizer
 import java.util.Locale
+import android.content.ActivityNotFoundException
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
@@ -57,6 +60,8 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
     var message by remember { mutableStateOf<String?>(null) }
     var pickedDocument by rememberSaveable { mutableStateOf<String?>(null) }
     var pdfInfo by remember { mutableStateOf<PdfInfo?>(null) }
+    var pendingCamera by rememberSaveable { mutableStateOf<String?>(null) }
+    var reviewCamera by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun save(work: suspend () -> List<PageSource>) {
         if (busy) return
@@ -72,6 +77,43 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
                 busy = false
             }
         }
+    }
+
+    val cameraContract = remember {
+        object : ActivityResultContracts.TakePicture() {
+            override fun createIntent(context: Context, input: Uri): Intent =
+                super.createIntent(context, input).apply {
+                    clipData = ClipData.newRawUri("Foto", input)
+                    addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+        }
+    }
+    val camera = rememberLauncherForActivityResult(cameraContract) { captured ->
+        val name = pendingCamera
+        pendingCamera = null
+        if (name != null) {
+            if (captured && cameraFile(context, name).length() > 0) {
+                reviewCamera = name
+            } else {
+                cameraFile(context, name).delete()
+                if (captured) message = "A câmera não salvou a foto."
+            }
+        }
+    }
+    reviewCamera?.let { name ->
+        PhotoReviewDialog(name, importer, onImport = { corners ->
+            reviewCamera = null
+            save {
+                try {
+                    importer.importPhoto(cameraUri(context, name), corners)
+                } finally {
+                    cameraFile(context, name).delete()
+                }
+            }
+        }, onDismiss = {
+            reviewCamera = null
+            cameraFile(context, name).delete()
+        })
     }
 
     val document = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -117,6 +159,20 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
                         onDismiss()
                         document.launch(arrayOf("image/*"))
                     }, modifier = Modifier.fillMaxWidth()) { SourceOption(R.drawable.ic_source_image, "Imagem") }
+                    OutlinedButton(onClick = {
+                        onDismiss()
+                        val name = "foto-${java.util.UUID.randomUUID()}.jpg"
+                        try {
+                            pendingCamera = name
+                            camera.launch(cameraUri(context, name))
+                        } catch (_: ActivityNotFoundException) {
+                            pendingCamera = null
+                            message = "Nenhum aplicativo de câmera está disponível."
+                        } catch (_: Exception) {
+                            pendingCamera = null
+                            message = "Não foi possível abrir a câmera."
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { SourceOption(R.drawable.ic_source_camera, "Tirar uma foto") }
                     OutlinedButton(onClick = {
                         onDismiss()
                         document.launch(arrayOf("application/pdf", "text/*", "application/csv"))
