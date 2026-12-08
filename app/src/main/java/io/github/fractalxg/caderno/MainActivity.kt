@@ -2,8 +2,6 @@ package io.github.fractalxg.caderno
 
 import android.app.Activity
 import android.content.Intent
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.media.AudioManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -15,6 +13,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
@@ -46,8 +50,6 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,10 +95,15 @@ class MainActivity : ComponentActivity() {
             var colors by remember {
                 mutableStateOf(BrushKind.entries.map { preferences.getInt("ink_" + it.name, it.defaultColor) })
             }
+            var updatesOpen by rememberSaveable { mutableStateOf(false) }
+            var markerIntensity by remember { mutableFloatStateOf(preferences.getFloat("marker_intensity", 0.37f)) }
             val scheme = remember(palette) { palette.colors() }
             MaterialTheme(colorScheme = scheme) {
                 Surface(Modifier.fillMaxSize(), color = scheme.background) {
-                    Notebook(store, { paletteOpen = true }, colors,
+                    Notebook(store, { paletteOpen = true }, colors, markerIntensity, { intensity ->
+                        markerIntensity = intensity
+                        preferences.edit().putFloat("marker_intensity", intensity).apply()
+                    },
                         if (pageSoundEnabled) pageSound else null,
                         if (eraserSoundEnabled) eraserSound else null) { brush, color ->
                         colors = colors.toMutableList().apply { set(brush.ordinal, color) }
@@ -116,8 +123,9 @@ class MainActivity : ComponentActivity() {
                         eraserSoundEnabled = it
                         if (!it) eraserSound.stop()
                         preferences.edit().putBoolean("eraser_sound", it).apply()
-                    }, onDismiss = { paletteOpen = false })
+                    }, onUpdates = { paletteOpen = false; updatesOpen = true }, onDismiss = { paletteOpen = false })
                 }
+                CadernoUpdates(updatesOpen, onCloseCheck = { updatesOpen = false })
             }
         }
     }
@@ -125,13 +133,15 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Notebook(
-    store: NoteStore, onAppearance: () -> Unit, colors: List<Int>, pageSound: PageTurnSound?,
+    store: NoteStore, onAppearance: () -> Unit, colors: List<Int>, markerIntensity: Float,
+    onIntensityChange: (Float) -> Unit, pageSound: PageTurnSound?,
     eraserSound: EraserMotionSound?, onColor: (BrushKind, Int) -> Unit
 ) {
     val notes = remember(store) { mutableStateListOf<Note>().apply { addAll(store.load()) } }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var creating by rememberSaveable { mutableStateOf(false) }
     var importOnOpen by rememberSaveable { mutableStateOf(false) }
+    var trashOpen by rememberSaveable { mutableStateOf(false) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var exportId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingExport by rememberSaveable { mutableStateOf<String?>(null) }
@@ -164,7 +174,7 @@ private fun Notebook(
             }
         }
     }
-    val note = notes.find { it.id == selected }
+    val note = notes.find { it.id == selected && it.trashedAt == 0L }
     BackHandler(note != null) { selected = null }
 
     fun save(value: Note) {
@@ -177,7 +187,14 @@ private fun Notebook(
     Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
         val content = Modifier.widthIn(max = 680.dp).fillMaxWidth()
         if (note == null) {
-            Library(notes.sortedByDescending(Note::updated), content, onOpen = { selected = it.id },
+            val active = notes.filter { it.trashedAt == 0L }
+                .sortedWith(compareByDescending<Note> { it.bookmarked }.thenByDescending { it.updated })
+            Library(active, content, onOpen = { selected = it.id },
+                onBookmark = { target ->
+                    val pinned = target.copy(bookmarked = !target.bookmarked)
+                    notes[notes.indexOf(target)] = pinned
+                    store.save(pinned)
+                }, onTrash = { trashOpen = true },
                 onAppearance = onAppearance, busy = copying || exporting || pendingExport != null,
                 onExport = { exportId = it.id }, onDelete = { deleteId = it.id },
                 onCopy = { original ->
@@ -206,11 +223,11 @@ private fun Notebook(
                         if (changed !== current) save(changed)
                     }
                 }, onAppearance = onAppearance, colors = colors, onColor = onColor, pageSound = pageSound,
+                    markerIntensity = markerIntensity, onIntensityChange = onIntensityChange,
                     eraserSound = eraserSound, openSourcesInitially = importOnOpen,
                     onInitialSourceHandled = { importOnOpen = false },
                     back = { selected = null }, delete = {
-                    store.delete(note.id)
-                    notes.removeAll { it.id == note.id }
+                    save(note.copy(trashedAt = System.currentTimeMillis()))
                     selected = null
                 })
             }
@@ -221,12 +238,11 @@ private fun Notebook(
         AlertDialog(
             onDismissRequest = { deleteId = null },
             title = { Text("Excluir nota?") },
-            text = { Text("As páginas e anotações de “${target.displayTitle}” serão apagadas.") },
+            text = { Text("“${target.displayTitle}” será movida para a lixeira.") },
             dismissButton = { TextButton(onClick = { deleteId = null }) { Text("Cancelar") } },
             confirmButton = {
                 TextButton(onClick = {
-                    store.delete(target.id)
-                    notes.removeAll { it.id == target.id }
+                    save(target.copy(trashedAt = System.currentTimeMillis()))
                     deleteId = null
                 }) { Text("Excluir") }
             }
@@ -277,6 +293,13 @@ private fun Notebook(
             confirmButton = { TextButton(onClick = { exportId = null }) { Text("Cancelar") } }
         )
     }
+    if (trashOpen) {
+        val trashed = notes.filter { it.trashedAt != 0L }.sortedByDescending(Note::trashedAt)
+        TrashDialog(trashed, onRestore = { save(it.copy(trashedAt = 0L)) }, onEmpty = {
+            trashed.forEach { store.delete(it.id) }
+            notes.removeAll { it.trashedAt != 0L }
+        }, onDismiss = { trashOpen = false })
+    }
     if (creating) {
         fun create(type: PaperType, spacing: PaperSpacing, addSource: Boolean) {
             val fresh = Note(paperType = type, paperSpacing = spacing)
@@ -294,51 +317,62 @@ private fun Notebook(
 @Composable
 private fun Library(
     notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Unit, onAppearance: () -> Unit,
-    busy: Boolean, onExport: (Note) -> Unit, onDelete: (Note) -> Unit, onCopy: (Note) -> Unit, onNew: () -> Unit
+    busy: Boolean, onExport: (Note) -> Unit, onDelete: (Note) -> Unit, onCopy: (Note) -> Unit,
+    onBookmark: (Note) -> Unit, onTrash: () -> Unit, onNew: () -> Unit
 ) {
-    LazyColumn(
-        modifier.fillMaxHeight(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 50.dp, bottomEnd = 24.dp, bottomStart = 14.dp)
-            ) {
-                Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Caderno", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.Black, letterSpacing = (-1.5).sp)
-                        PaletteButton(onAppearance)
+    Box(modifier.fillMaxHeight()) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 78.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 50.dp, bottomEnd = 24.dp, bottomStart = 14.dp)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Caderno", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall,
+                                fontWeight = FontWeight.Black, letterSpacing = (-1.5).sp)
+                            SettingsButton(onAppearance)
+                        }
+                        Text("Anotações à mão", style = MaterialTheme.typography.bodyLarge)
+                        Button(onClick = onNew) { Text("Nova nota") }
                     }
-                    Text("Anotações à mão", style = MaterialTheme.typography.bodyLarge)
-                    Button(onClick = onNew) { Text("Nova nota") }
                 }
             }
-        }
-        if (notes.isEmpty()) {
-            item { Text("Crie uma nota para começar a escrever.", Modifier.padding(8.dp)) }
-        }
-        items(notes, key = Note::id) { note ->
-            val label = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(note.updated))
-            Card(onClick = { onOpen(note) }, enabled = !busy, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                var menuOpen by remember { mutableStateOf(false) }
-                Row(Modifier.fillMaxWidth().padding(start = 16.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(note.displayTitle, style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (note.transcript.isNotBlank()) {
-                            Text(note.transcript, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (notes.isEmpty()) {
+                item { Text("Crie uma nota para começar a escrever.", Modifier.padding(8.dp)) }
+            }
+            items(notes, key = Note::id) { note ->
+                val label = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(note.updated))
+                Card(onClick = { onOpen(note) }, enabled = !busy, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                    var menuOpen by remember { mutableStateOf(false) }
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).heightIn(min = 76.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(note.displayTitle, style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(label, style = MaterialTheme.typography.bodySmall)
                         }
-                        Text(label, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Column(Modifier.align(Alignment.Top).widthIn(min = 80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.align(Alignment.End)) {
+                        IconToggleButton(checked = note.bookmarked, enabled = !busy, onCheckedChange = { onBookmark(note) }) {
+                            Icon(painterResource(if (note.bookmarked) R.drawable.ic_pinned_note else R.drawable.ic_bookmark_note),
+                                contentDescription = if (note.bookmarked) "Desafixar nota" else "Fixar nota",
+                                tint = if (note.bookmarked) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                        }
+                        Column(Modifier.widthIn(min = 56.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val paper = note.paperFor(0).type
+                            Icon(painterResource(paper.icon), contentDescription = paper.title,
+                                tint = MaterialTheme.colorScheme.primary)
+                            val filled = note.filledPageCount
+                            Text(if (filled == 1) "1 página" else "$filled páginas",
+                                style = MaterialTheme.typography.labelSmall)
+                        }
+                        Box {
                             IconButton(enabled = !busy, onClick = { menuOpen = true }) {
                                 Icon(painterResource(R.drawable.ic_note_menu), contentDescription = "Opções da nota")
                             }
@@ -354,15 +388,12 @@ private fun Library(
                                     onClick = { menuOpen = false; onDelete(note) })
                             }
                         }
-                        val paper = note.paperFor(0).type
-                        Icon(painterResource(paper.icon), contentDescription = paper.title,
-                            tint = MaterialTheme.colorScheme.primary)
-                        val filled = note.filledPageCount
-                        Text(if (filled == 1) "1 página" else "$filled páginas",
-                            style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
+        }
+        FloatingActionButton(onClick = onTrash, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+            Icon(painterResource(R.drawable.ic_delete_note), contentDescription = "Abrir lixeira")
         }
     }
 }
@@ -371,13 +402,12 @@ private fun Library(
 private fun NoteEditor(
     note: Note, modifier: Modifier, update: ((Note) -> Note) -> Unit, onAppearance: () -> Unit,
     colors: List<Int>, onColor: (BrushKind, Int) -> Unit, pageSound: PageTurnSound?, eraserSound: EraserMotionSound?,
+    markerIntensity: Float, onIntensityChange: (Float) -> Unit,
     openSourcesInitially: Boolean, onInitialSourceHandled: () -> Unit, back: () -> Unit, delete: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var transcriptOpen by rememberSaveable { mutableStateOf(false) }
     var eraseMode by rememberSaveable { mutableStateOf(false) }
-    var clearingText by rememberSaveable { mutableStateOf(false) }
     var kind by rememberSaveable { mutableStateOf(BrushKind.PEN) }
     var widths by rememberSaveable { mutableStateOf(BrushKind.entries.map { it.defaultWidth }.toFloatArray()) }
     var thicknessOpen by remember { mutableStateOf(false) }
@@ -392,7 +422,11 @@ private fun NoteEditor(
     var deletePagesOpen by rememberSaveable { mutableStateOf(false) }
     var sourcesOpen by rememberSaveable { mutableStateOf(openSourcesInitially) }
     LaunchedEffect(Unit) { if (openSourcesInitially) onInitialSourceHandled() }
-    var status by remember { mutableStateOf("") }
+    var highlightsOpen by rememberSaveable { mutableStateOf(false) }
+    var focusedHighlight by remember { mutableStateOf<HighlightExcerpt?>(null) }
+    var paperSize by remember { mutableStateOf(IntSize.Zero) }
+    val bringPaperIntoView = remember { BringIntoViewRequester() }
+    val screenDensity = LocalDensity.current.density
     val pager = rememberPagerState { note.pages.size + 1 }
     val settled = pager.settledPage
     val currentPaper = note.paperFor(settled)
@@ -404,8 +438,8 @@ private fun NoteEditor(
     }
     DisposableEffect(eraserSound) { onDispose { eraserSound?.stop() } }
     val dragging by pager.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(pager, pageSound, transcriptOpen) {
-        if (pageSound == null || transcriptOpen) return@LaunchedEffect
+    LaunchedEffect(pager, pageSound) {
+        if (pageSound == null) return@LaunchedEffect
         val motion = PageTurnMotion(pager.settledPage)
         try {
             snapshotFlow {
@@ -435,12 +469,11 @@ private fun NoteEditor(
                 IconButton(onClick = { sourcesOpen = true }) {
                     Icon(painterResource(R.drawable.ic_add_source), contentDescription = "Adicionar fonte")
                 }
-                PaletteButton(onAppearance)
+                SettingsButton(onAppearance)
                 TextButton(onClick = { deleting = true }) { Text("Excluir") }
             }
         }
         val scroll = rememberScrollState()
-        LaunchedEffect(transcriptOpen) { scroll.scrollTo(0) }
         Column(Modifier.weight(1f).verticalScroll(scroll).padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(
@@ -448,174 +481,169 @@ private fun NoteEditor(
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
                 label = { Text("Título") }, shape = RoundedCornerShape(18.dp)
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !transcriptOpen, onClick = { transcriptOpen = false },
-                    label = { Text("Escrita") })
-                FilterChip(selected = transcriptOpen, onClick = { transcriptOpen = true },
-                    label = { Text("Texto") })
-            }
-            if (transcriptOpen) {
-                OutlinedTextField(value = note.transcript, onValueChange = { value -> update { it.copy(transcript = value) } },
-                    modifier = Modifier.fillMaxWidth(), minLines = 6,
-                    label = { Text("Texto da nota") }, shape = RoundedCornerShape(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalButton(enabled = note.transcript.isNotBlank(), onClick = {
-                        context.getSystemService(ClipboardManager::class.java)
-                            .setPrimaryClip(ClipData.newPlainText(note.displayTitle, note.transcript))
-                        status = "Texto copiado."
-                    }) { Text("Copiar texto") }
-                    IconButton(
-                        enabled = note.transcript.isNotEmpty(),
-                        onClick = { clearingText = true }
-                    ) {
-                        Icon(painterResource(R.drawable.ic_eraser), contentDescription = "Limpar texto")
-                    }
-                }
-            } else {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    for (option in BrushKind.entries) {
-                        FilledTonalIconToggleButton(
-                            checked = !eraseMode && kind == option,
-                            onCheckedChange = { kind = option; eraseMode = false },
-                            colors = toolColors()
-                        ) {
-                            Icon(painterResource(option.icon), contentDescription = option.title)
-                        }
-                    }
-                    Box {
-                        IconButton(onClick = { thicknessOpen = true }) {
-                            Icon(painterResource(R.drawable.ic_tip_width), contentDescription = "Espessura da ponta")
-                        }
-                        DropdownMenu(expanded = thicknessOpen, onDismissRequest = { thicknessOpen = false }) {
-                            Column(Modifier.width(240.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
-                                Text("Espessura · " + kind.title, style = MaterialTheme.typography.titleSmall)
-                                BrushPreview(kind, brushWidth, inkColor, smoothing)
-                                Slider(
-                                    value = brushWidth,
-                                    onValueChange = { value ->
-                                        widths = widths.copyOf().also { it[kind.ordinal] = value }
-                                    },
-                                    valueRange = kind.widths,
-                                    modifier = Modifier.fillMaxWidth().semantics {
-                                        contentDescription = "Espessura da ponta"
-                                    }
-                                )
-                                Text("Suavização do traço", style = MaterialTheme.typography.titleSmall)
-                                Slider(
-                                    value = smoothing,
-                                    onValueChange = { value ->
-                                        smoothingByTool = smoothingByTool.copyOf().also { it[kind.ordinal] = value }
-                                    },
-                                    valueRange = 0f..2f,
-                                    modifier = Modifier.fillMaxWidth().semantics {
-                                        contentDescription = "Suavização do traço"
-                                    }
-                                )
-                            }
-                        }
-                    }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                for (option in BrushKind.entries) {
                     FilledTonalIconToggleButton(
-                        checked = eraseMode,
-                        onCheckedChange = { eraseMode = it },
+                        checked = !eraseMode && kind == option,
+                        onCheckedChange = { kind = option; eraseMode = false },
                         colors = toolColors()
                     ) {
-                        Icon(painterResource(R.drawable.ic_eraser), contentDescription = "Borracha")
+                        Icon(painterResource(option.icon), contentDescription = option.title)
                     }
-                    IconButton(
-                        enabled = !pager.isScrollInProgress &&
-                            (pager.currentPage in beforeErasure ||
-                                note.pages.getOrNull(pager.currentPage)?.isNotEmpty() == true),
-                        onClick = {
-                            val index = pager.currentPage
-
-                            val restored = beforeErasure.remove(index)
-                            update { current ->
-                                val page = current.pages.getOrNull(index).orEmpty()
-                                current.withPage(index, restored ?: page.dropLast(1))
+                }
+                Box {
+                    IconButton(onClick = { thicknessOpen = true }) {
+                        Icon(painterResource(R.drawable.ic_tip_width), contentDescription = "Espessura da ponta")
+                    }
+                    DropdownMenu(expanded = thicknessOpen, onDismissRequest = { thicknessOpen = false }) {
+                        Column(Modifier.width(240.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text("Espessura · " + kind.title, style = MaterialTheme.typography.titleSmall)
+                            BrushPreview(kind, brushWidth, inkColor, smoothing, markerIntensity)
+                            if (kind == BrushKind.HIGHLIGHTER) {
+                                Text("Intensidade · ${(markerIntensity * 100).toInt()}%", style = MaterialTheme.typography.titleSmall)
+                                Slider(markerIntensity, onIntensityChange, valueRange = 0.12f..0.70f,
+                                    modifier = Modifier.semantics { contentDescription = "Intensidade do marca-texto" })
                             }
+                            Slider(
+                                value = brushWidth,
+                                onValueChange = { value ->
+                                    widths = widths.copyOf().also { it[kind.ordinal] = value }
+                                },
+                                valueRange = kind.widths,
+                                modifier = Modifier.fillMaxWidth().semantics {
+                                    contentDescription = "Espessura da ponta"
+                                }
+                            )
+                            Text("Suavização do traço", style = MaterialTheme.typography.titleSmall)
+                            Slider(
+                                value = smoothing,
+                                onValueChange = { value ->
+                                    smoothingByTool = smoothingByTool.copyOf().also { it[kind.ordinal] = value }
+                                },
+                                valueRange = 0f..2f,
+                                modifier = Modifier.fillMaxWidth().semantics {
+                                    contentDescription = "Suavização do traço"
+                                }
+                            )
                         }
-                    ) {
-                        Icon(painterResource(R.drawable.ic_undo), contentDescription = "Desfazer")
                     }
                 }
-                ActiveTool(kind, eraseMode, inkColor) { colorOpen = true }
-                note.sources[pager.currentPage]?.let { source ->
-                    Text(source.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelLarge)
+                FilledTonalIconToggleButton(
+                    checked = eraseMode,
+                    onCheckedChange = { eraseMode = it },
+                    colors = toolColors()
+                ) {
+                    Icon(painterResource(R.drawable.ic_eraser), contentDescription = "Borracha")
                 }
-                HorizontalPager(
-                    state = pager,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(pageAspect).clipToBounds()
-                        .pageSoundOnTouch(pager, pageSound),
-                    pageSpacing = 12.dp,
-                    beyondViewportPageCount = 1
-                ) { index ->
-                    val pagePaper = note.paperFor(index)
-                    Paper(
-                        paperType = pagePaper.type,
-                        noteId = note.id,
-                        source = note.sources[index],
-                        spacing = pagePaper.spacing.forType(pagePaper.type),
-                        strokes = note.pages.getOrNull(index).orEmpty(),
-                        weight = brushWidth,
-                        kind = kind,
-                        inkColor = inkColor,
-                        smoothing = smoothing,
-                        eraserSelected = eraseMode,
-                        modifier = Modifier.fillMaxSize(),
-                        enabled = !pager.isScrollInProgress && index == pager.settledPage,
-                        onStroke = { stroke ->
-                            beforeErasure.remove(index)
-                            update { current ->
-                                current.withPage(index, current.pages.getOrNull(index).orEmpty() + stroke)
-                            }
-                        },
-                        onErase = { points, radius, dpInPaper ->
+                IconButton(
+                    enabled = !pager.isScrollInProgress &&
+                        (pager.currentPage in beforeErasure ||
+                            note.pages.getOrNull(pager.currentPage)?.isNotEmpty() == true),
+                    onClick = {
+                        val index = pager.currentPage
 
-                            val page = note.pages.getOrNull(index).orEmpty()
-                            val remaining = rubStrokes(page, points, radius, dpInPaper)
-                            if (remaining !== page) {
-                                beforeErasure[index] = page
-                                update { it.withPage(index, remaining) }
-                            }
-                        },
-                        onRubMotion = { dx, dy, time -> eraserSound?.motion(dx, dy, time) },
-                        onRubEnd = { eraserSound?.stop() }
-                    )
+                        val restored = beforeErasure.remove(index)
+                        update { current ->
+                            val page = current.pages.getOrNull(index).orEmpty()
+                            current.withPage(index, restored ?: page.dropLast(1))
+                        }
+                    }
+                ) {
+                    Icon(painterResource(R.drawable.ic_undo), contentDescription = "Desfazer")
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(enabled = pager.currentPage > 0, onClick = {
-                        scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) }
-                    }) { Text("Anterior") }
-                    Text("Página " + (pager.currentPage + 1), style = MaterialTheme.typography.labelLarge)
-                    TextButton(enabled = pager.currentPage + 1 < pager.pageCount, onClick = {
-                        scope.launch { pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(pager.pageCount - 1)) }
-                    }) { Text("Próxima") }
+                IconButton(onClick = { highlightsOpen = true }) {
+                    Icon(painterResource(R.drawable.ic_find_highlight), contentDescription = "Trechos grifados")
                 }
-                TextButton(
-                    onClick = { deletePagesOpen = true },
-                    enabled = !pager.isScrollInProgress,
-                    modifier = Modifier.align(Alignment.End)
-                ) { Text("Excluir páginas") }
             }
-        }
-        if (status.isNotEmpty()) {
-            Text(status, Modifier.padding(vertical = 5.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.bodySmall)
+            ActiveTool(kind, eraseMode, inkColor) { colorOpen = true }
+            note.sources[pager.currentPage]?.let { source ->
+                Text(source.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelLarge)
+            }
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.fillMaxWidth().aspectRatio(pageAspect).clipToBounds()
+                    .bringIntoViewRequester(bringPaperIntoView).onSizeChanged { paperSize = it }
+                    .pageSoundOnTouch(pager, pageSound),
+                pageSpacing = 12.dp,
+                beyondViewportPageCount = 1
+            ) { index ->
+                val pagePaper = note.paperFor(index)
+                Paper(
+                    paperType = pagePaper.type,
+                    noteId = note.id,
+                    source = note.sources[index],
+                    spacing = pagePaper.spacing.forType(pagePaper.type),
+                    strokes = note.pages.getOrNull(index).orEmpty(),
+                    weight = brushWidth,
+                    kind = kind,
+                    inkColor = inkColor,
+                    smoothing = smoothing,
+                    highlighterIntensity = markerIntensity,
+                    focusedHighlight = focusedHighlight?.takeIf { it.page == index },
+                    eraserSelected = eraseMode,
+                    modifier = Modifier.fillMaxSize(),
+                    enabled = !pager.isScrollInProgress && index == pager.settledPage,
+                    onStroke = { stroke ->
+                        beforeErasure.remove(index)
+                        update { current ->
+                            current.withPage(index, current.pages.getOrNull(index).orEmpty() + stroke)
+                        }
+                    },
+                    onErase = { points, radius, dpInPaper ->
+
+                        val page = note.pages.getOrNull(index).orEmpty()
+                        val remaining = rubStrokes(page, points, radius, dpInPaper)
+                        if (remaining !== page) {
+                            beforeErasure[index] = page
+                            update { it.withPage(index, remaining) }
+                        }
+                    },
+                    onRubMotion = { dx, dy, time -> eraserSound?.motion(dx, dy, time) },
+                    onRubEnd = { eraserSound?.stop() }
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled = pager.currentPage > 0, onClick = {
+                    scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) }
+                }) { Text("Anterior") }
+                Text("Página " + (pager.currentPage + 1), style = MaterialTheme.typography.labelLarge)
+                TextButton(enabled = pager.currentPage + 1 < pager.pageCount, onClick = {
+                    scope.launch { pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(pager.pageCount - 1)) }
+                }) { Text("Próxima") }
+            }
+            TextButton(
+                onClick = { deletePagesOpen = true },
+                enabled = !pager.isScrollInProgress,
+                modifier = Modifier.align(Alignment.End)
+            ) { Text("Excluir páginas") }
         }
 
     }
 
+    if (highlightsOpen) {
+        HighlightsDialog(note, onSelect = { excerpt ->
+            highlightsOpen = false
+            focusedHighlight = null
+            scope.launch {
+                pager.scrollToPage(excerpt.page)
+                withFrameNanos { }
+                if (paperSize.width > 0 && paperSize.height > 0) {
+                    val b = excerpt.bounds(paperSize.width.toFloat(), paperSize.height.toFloat(), screenDensity)
+                    bringPaperIntoView.bringIntoView(Rect(b.left, b.top, b.right, b.bottom))
+                }
+                focusedHighlight = excerpt
+            }
+        }, onDismiss = { highlightsOpen = false })
+    }
     SourceActions(note.id, sourcesOpen, onDismiss = { sourcesOpen = false }) { imported ->
         val index = note.firstSourcePage()
         update { it.withSources(imported) }
-        transcriptOpen = false
         scope.launch {
             snapshotFlow { pager.pageCount }.first { it > index }
             pager.scrollToPage(index)
@@ -643,26 +671,10 @@ private fun NoteEditor(
     }
     if (deleting) {
         AlertDialog(onDismissRequest = { deleting = false }, title = { Text("Excluir nota?") },
-            text = { Text("A escrita e o texto desta nota serão apagados.") },
+            text = { Text("A nota será movida para a lixeira.") },
             confirmButton = { TextButton(onClick = delete) { Text("Excluir") } },
             dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancelar") } })
     }
-    if (clearingText) {
-        AlertDialog(
-            onDismissRequest = { clearingText = false },
-            title = { Text("Limpar texto?") },
-            text = { Text("O texto da nota será apagado. A escrita à mão ficará salva.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    update { it.copy(transcript = "") }
-                    status = ""
-                    clearingText = false
-                }) { Text("Limpar") }
-            },
-            dismissButton = { TextButton(onClick = { clearingText = false }) { Text("Cancelar") } }
-        )
-    }
-
     if (colorOpen && !eraseMode) {
         InkColorDialog(kind, inkColor, onApply = {
             onColor(kind, it)
@@ -678,7 +690,7 @@ private val BrushKind.icon: Int get() = when (this) {
 }
 
 @Composable
-private fun BrushPreview(kind: BrushKind, width: Float, inkColor: Int, smoothing: Float) {
+private fun BrushPreview(kind: BrushKind, width: Float, inkColor: Int, smoothing: Float, intensity: Float) {
     val brush = remember { InkBrush() }
     val paper = Color(0xFFFAF8EF)
     Surface(shape = RoundedCornerShape(12.dp), color = paper, modifier = Modifier.padding(top = 8.dp)) {
@@ -698,8 +710,11 @@ private fun BrushPreview(kind: BrushKind, width: Float, inkColor: Int, smoothing
                 InkPoint(0.83f, y - 0.018f, 45, 0.65f)
             )
             drawIntoCanvas {
-                brush.draw(it.nativeCanvas, listOf(tip), scale, density, width, kind, inkColor)
-                brush.draw(it.nativeCanvas, sample, scale, density, width, kind, inkColor, smoothing = smoothing)
+                val native = it.nativeCanvas
+                val layer = if (kind == BrushKind.HIGHLIGHTER) native.saveLayer(0f, 0f, size.width, size.height, null) else -1
+                brush.draw(native, listOf(tip), scale, density, width, kind, inkColor, intensity = intensity)
+                brush.draw(native, sample, scale, density, width, kind, inkColor, smoothing = smoothing, intensity = intensity)
+                if (layer != -1) native.restoreToCount(layer)
             }
         }
     }
@@ -734,9 +749,9 @@ private fun ActiveTool(kind: BrushKind, erasing: Boolean, inkColor: Int, onPickC
 }
 
 @Composable
-private fun PaletteButton(onClick: () -> Unit) {
+private fun SettingsButton(onClick: () -> Unit) {
     IconButton(onClick = onClick) {
-        Icon(painterResource(R.drawable.ic_palette), contentDescription = "Paletas de aparência")
+        Icon(painterResource(R.drawable.ic_settings), contentDescription = "Configurações")
     }
 }
 

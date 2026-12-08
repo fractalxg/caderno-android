@@ -63,11 +63,11 @@ internal enum class AppPalette(val title: String, val accent: Color, val tint: C
 internal fun AppearanceDialog(
     selected: AppPalette, onSelect: (AppPalette) -> Unit, soundEnabled: Boolean,
     onSoundChange: (Boolean) -> Unit,
-    eraserSoundEnabled: Boolean, onEraserSoundChange: (Boolean) -> Unit, onDismiss: () -> Unit
+    eraserSoundEnabled: Boolean, onEraserSoundChange: (Boolean) -> Unit, onUpdates: () -> Unit, onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Aparência") },
+        title = { Text("Configurações") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -78,6 +78,7 @@ internal fun AppearanceDialog(
                     Text("Som da borracha", Modifier.weight(1f))
                     Switch(checked = eraserSoundEnabled, onCheckedChange = onEraserSoundChange)
                 }
+                TextButton(onClick = onUpdates) { Text("Atualizações") }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Column(Modifier.selectableGroup()) {
                     for (palette in AppPalette.entries) {

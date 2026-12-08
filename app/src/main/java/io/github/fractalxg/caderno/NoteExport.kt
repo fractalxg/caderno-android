@@ -92,8 +92,10 @@ private fun writeNoteImage(
     }
 }
 
-private fun renderNotePage(context: Context, note: Note, index: Int, brush: InkBrush): Bitmap {
-    val width = 1440f
+internal fun renderNotePage(
+    context: Context, note: Note, index: Int, brush: InkBrush,
+    width: Float = 1440f, excerpt: HighlightExcerpt? = null
+): Bitmap {
     val density = width / 680f
     val paper = note.paperFor(index)
     val strokes = note.pages[index]
@@ -105,8 +107,12 @@ private fun renderNotePage(context: Context, note: Note, index: Int, brush: InkB
         val sourceAspect = source?.aspect ?: background?.let { it.width.toFloat() / it.height }
         val aspect = if (source?.fixedPaper == true) PaperAspectRatio else fittedPageAspect(sourceAspect, strokes)
         val height = (width / aspect).roundToInt()
-        val bitmap = Bitmap.createBitmap(width.toInt(), height, Bitmap.Config.ARGB_8888)
+        val region = excerpt?.bounds(width, height.toFloat(), density)
+            ?: RectF(0f, 0f, width, height.toFloat())
+        val bitmap = Bitmap.createBitmap(region.width().roundToInt().coerceAtLeast(1),
+            region.height().roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
+        canvas.translate(-region.left, -region.top)
         canvas.drawColor(if (source == null) paper.type.color.toArgb() else Color.WHITE)
         if (background != null) {
             val scale = minOf(width / background.width, height.toFloat() / background.height)
@@ -119,10 +125,13 @@ private fun renderNotePage(context: Context, note: Note, index: Int, brush: InkB
                 width, height.toFloat(), width, density)
             canvas.drawPath(guides, paperGuidePaint(paper.type))
         }
-        for (stroke in strokes) {
-            brush.draw(canvas, stroke.points, width, density, stroke.weight, stroke.kind, stroke.color,
-                stroke.opacity, stroke.smoothing)
+        val (markers, writing) = strokes.partition { it.kind == BrushKind.HIGHLIGHTER }
+        if (markers.isNotEmpty()) {
+            val layer = canvas.saveLayer(region, null)
+            markers.forEach { brush.drawStroke(canvas, it, width, density) }
+            canvas.restoreToCount(layer)
         }
+        writing.forEach { brush.drawStroke(canvas, it, width, density) }
         return bitmap
     } finally {
         background?.recycle()

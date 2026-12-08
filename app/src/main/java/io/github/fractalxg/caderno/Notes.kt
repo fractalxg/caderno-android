@@ -12,7 +12,7 @@ import java.util.concurrent.Executors
 
 internal data class InkPoint(val x: Float, val y: Float, val time: Long, val pressure: Float)
 internal data class PenStroke(
-    val points: List<InkPoint>, val weight: Float, val kind: BrushKind = BrushKind.PEN, val color: Int = kind.defaultColor, val opacity: Float = 1f, val smoothing: Float = 1f
+    val points: List<InkPoint>, val weight: Float, val kind: BrushKind = BrushKind.PEN, val color: Int = kind.defaultColor, val opacity: Float = 1f, val smoothing: Float = 1f, val intensity: Float = 0.37f
 )
 
 internal data class PagePaper(val type: PaperType, val spacing: PaperSpacing)
@@ -26,7 +26,9 @@ internal data class Note(
     val paperType: PaperType = PaperType.LINED,
     val paperSpacing: PaperSpacing = PaperSpacing(),
     val sources: Map<Int, PageSource> = emptyMap(),
-    val pagePapers: Map<Int, PagePaper> = emptyMap()
+    val pagePapers: Map<Int, PagePaper> = emptyMap(),
+    val bookmarked: Boolean = false,
+    val trashedAt: Long = 0L
 ) {
     val filledPageCount get() = pages.indices.count { pages[it].isNotEmpty() || it in sources }
     val displayTitle get() = title.ifBlank { "Sem título" }
@@ -133,14 +135,14 @@ internal class NoteStore(context: Context) {
             }
         }
         Note(id, note.getString("title"), note.getString("transcript"), pages, note.getLong("updated"),
-            paperType, spacing, sources, papers)
+            paperType, spacing, sources, papers, note.optBoolean("bookmarked"), note.optLong("trashedAt"))
     }.onFailure { Log.e("Caderno", "Falha ao abrir a nota", it) }.getOrNull()
 
     fun save(note: Note) = enqueue(note.id, note)
 
     suspend fun duplicate(note: Note): Note = withContext(Dispatchers.IO) {
         val duplicate = note.copy(id = UUID.randomUUID().toString(),
-            title = "${note.displayTitle} (cópia)", updated = System.currentTimeMillis())
+            title = "${note.displayTitle} (cópia)", updated = System.currentTimeMillis(), bookmarked = false)
         val original = sourceDirectory(appContext, note.id)
         val target = sourceDirectory(appContext, duplicate.id)
         try {
@@ -230,7 +232,8 @@ private fun readStrokes(strokes: JSONArray): List<PenStroke> = List(strokes.leng
     }, stroke.getDouble("weight").toFloat(),
         kind, stroke.optInt("color", kind.defaultColor),
         stroke.optDouble("opacity", 1.0).toFloat().takeIf { it in 0f..1f } ?: 1f,
-        stroke.optDouble("smoothing", 1.0).toFloat().takeIf { it in 0f..2f } ?: 1f)
+        stroke.optDouble("smoothing", 1.0).toFloat().takeIf { it in 0f..2f } ?: 1f,
+        stroke.optDouble("intensity", 0.37).toFloat().takeIf { it in 0.12f..0.70f } ?: 0.37f)
 }
 
 private fun encode(note: Note): String {
@@ -244,7 +247,7 @@ private fun encode(note: Note): String {
                     .put(it.time).put(it.pressure.toDouble()))
             }
             strokes.put(JSONObject().put("weight", stroke.weight.toDouble()).put("points", points).put("kind", stroke.kind.name).put("color", stroke.color).put("opacity", stroke.opacity.toDouble())
-                .put("smoothing", stroke.smoothing.toDouble()))
+                .put("smoothing", stroke.smoothing.toDouble()).put("intensity", stroke.intensity.toDouble()))
         }
         pages.put(strokes)
     }
@@ -257,7 +260,8 @@ private fun encode(note: Note): String {
         papers.put(index.toString(), JSONObject().put("type", paper.type.name)
             .put("lines", paper.spacing.lines.toDouble()).put("dots", paper.spacing.dots.toDouble()))
     }
-    return JSONObject().put("pagePapers", papers).put("sources", sources).put("title", note.title).put("transcript", note.transcript)
+    return JSONObject().put("bookmarked", note.bookmarked).put("trashedAt", note.trashedAt)
+        .put("pagePapers", papers).put("sources", sources).put("title", note.title).put("transcript", note.transcript)
         .put("pages", pages).put("updated", note.updated).put("paperType", note.paperType.name)
         .put("lineSpacing", note.paperSpacing.lines.toDouble())
         .put("dotSpacing", note.paperSpacing.dots.toDouble()).toString()

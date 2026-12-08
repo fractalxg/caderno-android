@@ -65,6 +65,8 @@ internal fun Paper(
     kind: BrushKind,
     inkColor: Int,
     smoothing: Float,
+    highlighterIntensity: Float,
+    focusedHighlight: HighlightExcerpt?,
     eraserSelected: Boolean,
     onStroke: (PenStroke) -> Unit,
     onErase: (List<Offset>, Float, Float) -> Unit,
@@ -98,6 +100,15 @@ internal fun Paper(
     var rubVersion by remember { mutableIntStateOf(0) }
     val brush = remember { InkBrush() }
     val cache = remember { InkCache(brush) }
+    val highlights = remember { InkCache(brush) }
+    val (markerStrokes, regularStrokes) = remember(strokes) { strokes.partition { it.kind == BrushKind.HIGHLIGHTER } }
+    val glow = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(focusedHighlight) {
+        if (focusedHighlight != null) {
+            glow.snapTo(1f)
+            glow.animateTo(0f, androidx.compose.animation.core.tween(1800))
+        }
+    }
     val rubPaint = remember(eraserRadius) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(0f, 0f, eraserRadius,
@@ -211,7 +222,7 @@ internal fun Paper(
                                 } else {
                                     val geometry = shapePreview
                                     onStroke(PenStroke(geometry ?: points, weight, kind, inkColor,
-                                        smoothing = if (geometry == null) smoothing else 0f))
+                                        smoothing = if (geometry == null) smoothing else 0f, intensity = highlighterIntensity))
                                 }
                             }
                             active.clear()
@@ -242,33 +253,49 @@ internal fun Paper(
             val fitted = IntSize((page.width * scale).roundToInt(), (page.height * scale).roundToInt())
             drawImage(page, dstOffset = IntOffset((pixelSize.width - fitted.width) / 2, 0), dstSize = fitted)
         }
-        val image = cache.update(strokes, pixelSize, density)
+        val image = cache.update(regularStrokes, pixelSize, density)
+        val marked = highlights.update(markerStrokes, pixelSize, density)
+        val geometry = shapePreview
+        val drawing = geometry ?: active
+        val activeHighlight = !erasing && kind == BrushKind.HIGHLIGHTER && drawing.isNotEmpty()
         val eraserPoint = if (erasing) active.lastOrNull() else null
-        if (eraserPoint != null) {
-            val center = Offset(eraserPoint.x * size.width, eraserPoint.y * size.width)
-            if (image != null && rubVersion > 0 && rub.stamps.isNotEmpty()) {
-                drawIntoCanvas { canvas ->
-                    val native = canvas.nativeCanvas
-                    val layer = native.saveLayer(0f, 0f, size.width, size.height, null)
-                    drawImage(image, dstSize = pixelSize)
-                    for (stamp in rub.stamps) {
-                        native.save()
-                        native.translate(stamp.x * size.width, stamp.y * size.width)
-                        native.drawCircle(0f, 0f, eraserRadius, rubPaint)
-                        native.restore()
-                    }
-                    native.restoreToCount(layer)
-                }
-            } else {
-                image?.let { drawImage(it, dstSize = pixelSize) }
+        drawIntoCanvas { canvas ->
+            val native = canvas.nativeCanvas
+            val rubbing = eraserPoint != null && rubVersion > 0 && rub.stamps.isNotEmpty()
+            val inkLayer = if (rubbing) native.saveLayer(0f, 0f, size.width, size.height, null) else -1
+            val markerLayer = if (activeHighlight) native.saveLayer(0f, 0f, size.width, size.height, null) else -1
+            marked?.let { drawImage(it, dstSize = pixelSize) }
+            if (activeHighlight) {
+                brush.draw(native, drawing, size.width, density, weight, kind, inkColor,
+                    smoothing = if (geometry == null) smoothing else 0f, intensity = highlighterIntensity)
+                native.restoreToCount(markerLayer)
             }
-            drawCircle(InkBlack, eraserRadius, center, style = Stroke(1.dp.toPx()))
-        } else {
             image?.let { drawImage(it, dstSize = pixelSize) }
-            drawIntoCanvas {
-                val geometry = shapePreview
-                brush.draw(it.nativeCanvas, geometry ?: active, size.width, density, weight, kind, inkColor,
+            if (rubbing) {
+                for (stamp in rub.stamps) {
+                    native.save()
+                    native.translate(stamp.x * size.width, stamp.y * size.width)
+                    native.drawCircle(0f, 0f, eraserRadius, rubPaint)
+                    native.restore()
+                }
+                native.restoreToCount(inkLayer)
+            } else if (eraserPoint == null && !activeHighlight) {
+                brush.draw(native, drawing, size.width, density, weight, kind, inkColor,
                     smoothing = if (geometry == null) smoothing else 0f)
+            }
+        }
+        if (eraserPoint != null) {
+            drawCircle(InkBlack, eraserRadius, Offset(eraserPoint.x * size.width, eraserPoint.y * size.width),
+                style = Stroke(1.dp.toPx()))
+        }
+        if (focusedHighlight != null && glow.value > 0f) {
+            val area = focusedHighlight.bounds(size.width, size.height, density)
+            for (ring in 3 downTo 1) {
+                drawRoundRect(Color(0xFFFFAD00).copy(alpha = glow.value * if (ring == 1) 0.85f else 0.16f),
+                    topLeft = Offset(area.left, area.top),
+                    size = androidx.compose.ui.geometry.Size(area.width(), area.height()),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
+                    style = Stroke((ring * 2).dp.toPx()))
             }
         }
     }
@@ -298,14 +325,16 @@ internal class InkBrush {
 
     private var graphiteColor: Int? = null
     private var graphiteFilter: PorterDuffColorFilter? = null
+    private val replaceColor = PorterDuffXfermode(PorterDuff.Mode.SRC)
 
     fun draw(target: NativeCanvas, points: List<InkPoint>, scale: Float, density: Float,
-             weight: Float, kind: BrushKind, color: Int, opacity: Float = 1f, smoothing: Float = 1f) {
+             weight: Float, kind: BrushKind, color: Int, opacity: Float = 1f, smoothing: Float = 1f, intensity: Float = 0.37f) {
         if (points.isEmpty()) return
         val baseWidth = weight * density
         val first = sample(points, 0, scale, density, smoothing)
         val flat = kind == BrushKind.HIGHLIGHTER
         paint.color = color
+        paint.xfermode = if (flat) replaceColor else null
         paint.maskFilter = if (opacity < 1f) BlurMaskFilter(0.8f * density, BlurMaskFilter.Blur.NORMAL) else null
         val pencil = kind == BrushKind.PENCIL
         paint.shader = if (pencil) graphite else null
@@ -315,7 +344,8 @@ internal class InkBrush {
         }
         paint.colorFilter = if (pencil) graphiteFilter else null
         paint.strokeCap = if (flat) Paint.Cap.SQUARE else Paint.Cap.ROUND
-        paint.alpha = (alpha(kind, first.pressure) * opacity).roundToInt()
+        val flatAlpha = (255f * intensity * opacity).roundToInt()
+        paint.alpha = if (flat) flatAlpha else (alpha(kind, first.pressure) * opacity).roundToInt()
         val radius = kind.diameter(baseWidth, first.pressure) / 2f
         paint.style = Paint.Style.FILL
         if (flat) {
@@ -358,7 +388,7 @@ internal class InkBrush {
         }
         val pressure = (previous.pressure + current.pressure) / 2f
         paint.strokeWidth = kind.diameter(baseWidth, pressure)
-        paint.alpha = (alpha(kind, pressure) * opacity).roundToInt()
+        paint.alpha = if (flat) flatAlpha else (alpha(kind, pressure) * opacity).roundToInt()
         if (flat) {
             path.lineTo(current.x, current.y)
             target.drawPath(path, paint)
@@ -442,13 +472,18 @@ private class InkCache(private val brush: InkBrush) {
             val target = checkNotNull(canvas)
             for (index in (if (appendOnly) previous.size else 0) until strokes.size) {
                 val stroke = strokes[index]
-                brush.draw(target, stroke.points, size.width.toFloat(), density, stroke.weight, stroke.kind, stroke.color, stroke.opacity, stroke.smoothing)
+                brush.drawStroke(target, stroke, size.width.toFloat(), density)
             }
             previous = strokes
         }
         return image
     }
 }
+internal fun InkBrush.drawStroke(target: NativeCanvas, stroke: PenStroke, width: Float, density: Float) {
+    draw(target, stroke.points, width, density, stroke.weight, stroke.kind, stroke.color,
+        stroke.opacity, stroke.smoothing, stroke.intensity)
+}
+
 internal fun Modifier.paperGuides(
     type: PaperType, spacingFactor: Float, referenceWidth: Dp = Dp.Unspecified
 ): Modifier {
