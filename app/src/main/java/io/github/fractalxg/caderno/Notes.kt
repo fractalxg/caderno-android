@@ -36,9 +36,9 @@ internal data class Note(
     fun paperFor(index: Int) = pagePapers[index] ?: PagePaper(paperType, paperSpacing)
 
     fun withPaper(index: Int, paper: PagePaper): Note {
-        require(index in 0..pages.size)
+        require(index >= 0)
         if (index in pages.indices && paperFor(index) == paper) return this
-        val updatedPages = if (index == pages.size) pages + listOf(emptyList()) else pages
+        val updatedPages = pagesThrough(index)
         val defaults = PagePaper(paperType, paperSpacing)
         val papers = if (paper == defaults && index in pages.indices) pagePapers - index
             else pagePapers + (index to paper)
@@ -78,11 +78,14 @@ internal data class Note(
     }
 
     fun withPage(index: Int, strokes: List<PenStroke>): Note {
-        require(index in 0..pages.size)
-        val updatedPages = pages.toMutableList()
-        if (index == pages.size) updatedPages.add(strokes) else updatedPages[index] = strokes
+        require(index >= 0)
+        val updatedPages = pagesThrough(index).toMutableList()
+        updatedPages[index] = strokes
         return copy(pages = updatedPages)
     }
+
+    private fun pagesThrough(index: Int): List<List<PenStroke>> =
+        if (index < pages.size) pages else pages + List(index - pages.size + 1) { emptyList<PenStroke>() }
 }
 
 internal class NoteStore(context: Context) {

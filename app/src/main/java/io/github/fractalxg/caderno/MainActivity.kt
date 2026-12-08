@@ -17,6 +17,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.geometry.Rect
@@ -34,6 +35,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.draw.clipToBounds
@@ -487,11 +489,13 @@ private fun NoteEditor(
     val screenDensity = LocalDensity.current.density
     val perSpread = if (landscape) 2 else 1
     var selectedPage by rememberSaveable { mutableIntStateOf(0) }
+    val pageCount = editorPageCount(note.pages.size, perSpread)
+    val turnScope = key(perSpread) { rememberCoroutineScope() }
     val pager = key(perSpread) {
-        rememberPagerState(initialPage = selectedPage / perSpread) { spreadCount(note.pages.size + 1, perSpread) }
+        rememberPagerState(initialPage = selectedPage.coerceIn(0, pageCount - 1) / perSpread) { pageCount / perSpread }
     }
-    val firstVisible = (pager.settledPage * perSpread).coerceAtMost(note.pages.size)
-    val activePage = selectedPage.coerceIn(firstVisible, minOf(firstVisible + perSpread - 1, note.pages.size))
+    val firstVisible = (pager.settledPage * perSpread).coerceAtMost(pageCount - 1)
+    val activePage = selectedPage.coerceIn(firstVisible, minOf(firstVisible + perSpread - 1, pageCount - 1))
     LaunchedEffect(firstVisible, activePage) {
         selectedPage = activePage
     }
@@ -502,8 +506,8 @@ private fun NoteEditor(
 
     fun goToPage(page: Int) {
         if (navigating || pager.isScrollInProgress) return
-        val target = page.coerceIn(0, note.pages.size)
-        scope.launch {
+        val target = page.coerceIn(0, pageCount - 1)
+        turnScope.launch {
             pager.scrollToPage(target / perSpread)
             selectedPage = target
         }
@@ -514,7 +518,7 @@ private fun NoteEditor(
         val end = (start + direction).coerceIn(0, pager.pageCount - 1)
         if (navigating || pager.isScrollInProgress || start == end) return
         navigating = true
-        scope.launch {
+        turnScope.launch {
             try {
                 if (pageCurlEnabled && paperSize.width > 0 && paperSize.height > 0) {
                     val pages = renderCurlPages(context, note, listOf(start, end), paperSize, screenDensity, perSpread)
@@ -675,16 +679,17 @@ private fun NoteEditor(
                     state = pager,
                     modifier = Modifier.matchParentSize(),
                     userScrollEnabled = !navigating,
+                    flingBehavior = PagerDefaults.flingBehavior(
+                        state = pager,
+                        snapAnimationSpec = spring(dampingRatio = 1f, stiffness = 380f),
+                        snapPositionalThreshold = 0.48f
+                    ),
                     pageSpacing = 12.dp,
                     beyondViewportPageCount = 1
                 ) { spread ->
                     Row(Modifier.fillMaxSize()) {
                         for (slot in 0 until perSpread) {
                             val index = spread * perSpread + slot
-                            if (index > note.pages.size) {
-                                Spacer(Modifier.weight(1f).fillMaxHeight())
-                                continue
-                            }
                             val pagePaper = note.paperFor(index)
                             Paper(
                                 paperType = pagePaper.type,
@@ -736,16 +741,16 @@ private fun NoteEditor(
                     onClick = { turn(-1) }) { Text("Anterior") }
                 TextButton(enabled = !navigating && !pager.isScrollInProgress, onClick = { navigationOpen = true }) {
                     val first = pager.currentPage * perSpread + 1
-                    val last = (first + perSpread - 1).coerceAtMost(note.pages.size + 1)
+                    val last = (first + perSpread - 1).coerceAtMost(pageCount)
                     val label = if (first == last) "Página $first" else "Páginas $first–$last"
-                    Text("$label / ${note.pages.size + 1}", style = MaterialTheme.typography.labelLarge)
+                    Text("$label / ${pageCount}", style = MaterialTheme.typography.labelLarge)
                 }
                 TextButton(enabled = !navigating && pager.currentPage + 1 < pager.pageCount,
                     onClick = { turn(1) }) { Text("Próxima") }
             }
             if (landscape) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    for (index in firstVisible..minOf(firstVisible + 1, note.pages.size)) {
+                    for (index in firstVisible..minOf(firstVisible + 1, pageCount - 1)) {
                         FilterChip(selected = activePage == index, enabled = !navigating && !pager.isScrollInProgress,
                             onClick = { selectedPage = index }, label = { Text("Página ${index + 1}") })
                     }
@@ -761,7 +766,7 @@ private fun NoteEditor(
     }
 
     if (navigationOpen) {
-        PageNavigationDialog(activePage, note.pages.size + 1, onApply = { page ->
+        PageNavigationDialog(activePage, pageCount, onApply = { page ->
             navigationOpen = false
             goToPage(page)
         }, onDismiss = { navigationOpen = false })
@@ -802,7 +807,7 @@ private fun NoteEditor(
             update { it.withoutPages(selection) }
             deletePagesOpen = false
             scope.launch {
-                snapshotFlow { pager.pageCount }.first { it == spreadCount(total + 1, perSpread) }
+                snapshotFlow { pager.pageCount }.first { it == editorPageCount(total, perSpread) / perSpread }
                 pager.scrollToPage(target / perSpread)
                 selectedPage = target
             }

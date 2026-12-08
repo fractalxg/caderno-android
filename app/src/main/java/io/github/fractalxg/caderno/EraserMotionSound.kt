@@ -20,6 +20,7 @@ internal class EraserMotionSound(context: Context) : AutoCloseable {
     private val glide: Int
     private val scrub: Int
     private val gesture = EraserSoundGesture()
+    private var closed = false
     private var stream = 0
     private var lastPlay = 0L
     private var lastScrub: Long? = null
@@ -32,6 +33,7 @@ internal class EraserMotionSound(context: Context) : AutoCloseable {
     }
 
     fun motion(dx: Float, dy: Float, elapsedMs: Long) {
+        if (closed) return
         val movement = gesture.move(dx, dy, elapsedMs) ?: return
         val now = SystemClock.uptimeMillis()
         if (movement.reversed) lastScrub = now
@@ -63,6 +65,7 @@ internal class EraserMotionSound(context: Context) : AutoCloseable {
     }
 
     fun stop() {
+        if (closed) return
         handler.removeCallbacks(idle)
         silence()
         gesture.reset()
@@ -71,7 +74,9 @@ internal class EraserMotionSound(context: Context) : AutoCloseable {
     }
 
     override fun close() {
+        if (closed) return
         stop()
+        closed = true
         pool.setOnLoadCompleteListener(null)
         pool.release()
     }

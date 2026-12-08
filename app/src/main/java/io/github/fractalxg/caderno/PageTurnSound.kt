@@ -22,6 +22,7 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
         .toMutableList()
     private var active: MediaPlayer? = null
     private var previous: MediaPlayer? = null
+    private var closed = false
     private var rewinding = false
     private var finishing = false
     private var progress = 0f
@@ -29,10 +30,11 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
     private val tick = Runnable { syncPlayback() }
     private val rifflePlayer = MediaPlayer.create(context, R.raw.paper_riffle, attributes, AudioManager.AUDIO_SESSION_ID_GENERATE)
     private val endRiffle = Runnable {
-        rifflePlayer?.let { player -> if (player.isPlaying) player.pause() }
+        if (!closed) runCatching { rifflePlayer?.let { player -> if (player.isPlaying) player.pause() } }
     }
 
     fun riffle(durationMs: Int) {
+        if (closed) return
         stop()
         if (isMuted()) return
         val player = rifflePlayer ?: return
@@ -71,7 +73,7 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
     }
 
     fun move(pageProgress: Float, restart: Boolean = false) {
-        if (pageProgress < 0.002f || isMuted()) return
+        if (closed || pageProgress < 0.002f || isMuted()) return
         if (active == null || finishing || restart) begin()
         if (active == null) return
 
@@ -81,12 +83,13 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
     }
 
     fun pauseDrag() {
-        if (finishing) return
+        if (closed || finishing) return
         lastMotion = 0L
         syncPlayback()
     }
 
     fun finish() {
+        if (closed) return
         if (isMuted()) {
             stop()
             return
@@ -135,6 +138,7 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
         audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
 
     fun stop() {
+        if (closed) return
         handler.removeCallbacks(endRiffle)
         endRiffle.run()
         handler.removeCallbacks(tick)
@@ -152,7 +156,9 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
     }
 
     override fun close() {
+        if (closed) return
         stop()
+        closed = true
         rifflePlayer?.release()
         clips.forEach { it.release() }
         clips.clear()
