@@ -18,6 +18,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.geometry.Rect
@@ -679,11 +681,20 @@ private fun NoteEditor(
                     state = pager,
                     modifier = Modifier.matchParentSize(),
                     userScrollEnabled = !navigating,
-                    flingBehavior = PagerDefaults.flingBehavior(
-                        state = pager,
-                        snapAnimationSpec = spring(dampingRatio = 1f, stiffness = 380f),
-                        snapPositionalThreshold = 0.48f
-                    ),
+                    flingBehavior = if (landscape && pageCurlEnabled) {
+                        PagerDefaults.flingBehavior(
+                            state = pager,
+                            decayAnimationSpec = exponentialDecay(frictionMultiplier = 4f),
+                            snapAnimationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing),
+                            snapPositionalThreshold = 0.48f
+                        )
+                    } else {
+                        PagerDefaults.flingBehavior(
+                            state = pager,
+                            snapAnimationSpec = spring(dampingRatio = 1f, stiffness = 380f),
+                            snapPositionalThreshold = 0.48f
+                        )
+                    },
                     pageSpacing = 12.dp,
                     beyondViewportPageCount = 1
                 ) { spread ->

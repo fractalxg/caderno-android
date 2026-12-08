@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal const val PaperAspectRatio = 0.68f
+internal val PaperCornerRadius = 22.dp
+internal val PaperBorderColor = Color(0xFFDAD5C7)
 
 internal val InkBlack = Color(0xFF232321)
 
@@ -76,7 +78,7 @@ internal fun Paper(
     enabled: Boolean = true,
     onActivate: () -> Unit = {}
 ) {
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(PaperCornerRadius)
     val context = LocalContext.current
     val background by produceState<ImageBitmap?>(null, source, noteId) {
         value = null
@@ -160,7 +162,7 @@ internal fun Paper(
     Canvas(
         modifier.clip(shape).background(if (source == null) paperType.color else Color.White)
             .paperGuides(if (source == null) paperType else PaperType.BLANK, spacing)
-            .border(1.dp, Color(0xFFDAD5C7), shape)
+            .border(1.dp, PaperBorderColor, shape)
             .onSizeChanged {
                 val newWidth = it.width.coerceAtLeast(1)
                 if (width != newWidth) {

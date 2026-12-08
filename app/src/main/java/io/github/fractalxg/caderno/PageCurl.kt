@@ -155,7 +155,8 @@ internal fun PageCurlOverlay(
         drawContext.canvas.nativeCanvas.let { native ->
             fold.draw(native, front, next, size.width, size.height, progress,
                 forward = from < to, anchor = if (scripted == null) touch.startY else 0.7f,
-                drag = if (scripted == null) touch.dragY else -0.045f, spread = perSpread == 2, backdrop = backdrop)
+                drag = if (scripted == null) touch.dragY else -0.045f, spread = perSpread == 2, backdrop = backdrop, cornerRadius = PaperCornerRadius.toPx(),
+                borderWidth = 1.dp.toPx())
         }
     }
 }
@@ -185,24 +186,34 @@ private class PageFold {
     private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
     private val face = RectF()
     private val crop = android.graphics.Path()
+    private val outlines = android.graphics.Path()
+    private val flapOutline = android.graphics.Path()
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = PaperBorderColor.toArgb()
+        style = Paint.Style.STROKE
+    }
     private val reverse = Matrix()
     private val source = FloatArray(8)
     private val destination = FloatArray(8)
 
     fun draw(
         canvas: android.graphics.Canvas, front: Bitmap, next: Bitmap, width: Float, height: Float,
-        progress: Float, forward: Boolean, anchor: Float, drag: Float, spread: Boolean, backdrop: Int
+        progress: Float, forward: Boolean, anchor: Float, drag: Float, spread: Boolean, backdrop: Int, cornerRadius: Float, borderWidth: Float
     ) {
         val frame = canvas.save()
         try {
             face.set(0f, 0f, width, height)
-            val cornerRadius = minOf(width, height) * 0.021f
-            crop.rewind()
-            crop.addRoundRect(face, cornerRadius, cornerRadius, android.graphics.Path.Direction.CW)
-            canvas.clipPath(crop)
+            canvas.clipRect(face)
             canvas.drawColor(backdrop)
+            val sheetWidth = if (spread) width / 2f else width
+            val radius = cornerRadius.coerceAtMost(minOf(sheetWidth, height) / 2f)
+            outlines.rewind()
+            outlines.addRoundRect(0f, 0f, sheetWidth, height, radius, radius, android.graphics.Path.Direction.CW)
+            if (spread) outlines.addRoundRect(sheetWidth, 0f, width, height, radius, radius,
+                android.graphics.Path.Direction.CW)
+            rim.strokeWidth = borderWidth * 2
             if (progress <= 0.001f || progress >= 0.999f) {
-                canvas.drawBitmap(if (progress < 0.5f) front else next, null, face, paint)
+                drawBook(canvas, if (progress < 0.5f) front else next)
                 return
             }
 
@@ -231,17 +242,18 @@ private class PageFold {
             val loose = axis.clip(sheet, moving = true)
             val extent = loose.maxOfOrNull(axis::distance) ?: 0f
 
-            canvas.drawBitmap(revealed, null, face, paint)
+            drawBook(canvas, revealed)
             val fixedLayer = canvas.save()
             makePath(axis.clip(book, moving = false).map(::project))
             canvas.clipPath(crop)
-            canvas.drawBitmap(moving, null, face, paint)
+            drawBook(canvas, moving)
             canvas.restoreToCount(fixedLayer)
             if (loose.size < 3 || extent < 0.5f) return
 
             val shadowLayer = canvas.save()
             makePath(loose.map(::project))
             canvas.clipPath(crop)
+            canvas.clipPath(outlines)
             val seam = project(axis.middle)
             val shadowEnd = project(axis.middle + axis.normal * (width * (0.025f + 0.13f * strength)))
             shade.shader = LinearGradient(seam.x, seam.y, shadowEnd.x, shadowEnd.y,
@@ -255,21 +267,30 @@ private class PageFold {
             val reflected = loose.map { project(axis.reflect(it)) }
             makePath(reflected)
             canvas.clipPath(crop)
-            canvas.drawColor(0xFFF4F0E7.toInt())
-
-            val sideStart = if (spread && direction < 0) revealed.width / 2f else 0f
-            val sideEnd = if (spread && direction > 0) revealed.width / 2f else revealed.width.toFloat()
+            val verso = if (spread) revealed else moving
+            val sideStart = if (spread && direction < 0) verso.width / 2f else 0f
+            val sideEnd = if (spread && direction > 0) verso.width / 2f else verso.width.toFloat()
             setCorners(source, Offset(sideStart, 0f), Offset(sideEnd, 0f),
-                Offset(sideEnd, revealed.height.toFloat()), Offset(sideStart, revealed.height.toFloat()))
+                Offset(sideEnd, verso.height.toFloat()), Offset(sideStart, verso.height.toFloat()))
             val reflectedSheet = sheet.map { project(axis.reflect(it)) }
-            if (direction > 0f) {
+            if (spread && direction > 0f) {
                 setCorners(destination, reflectedSheet[1], reflectedSheet[0], reflectedSheet[3], reflectedSheet[2])
             } else {
                 setCorners(destination, reflectedSheet[0], reflectedSheet[1], reflectedSheet[2], reflectedSheet[3])
             }
-            if (reverse.setPolyToPoly(source, 0, destination, 0, 4)) {
-                canvas.drawBitmap(revealed, reverse, paint)
+            if (!reverse.setPolyToPoly(source, 0, destination, 0, 4)) {
+                canvas.restoreToCount(flap)
+                return
             }
+            flapOutline.rewind()
+            flapOutline.addRoundRect(sideStart, 0f, sideEnd, verso.height.toFloat(),
+                radius * (sideEnd - sideStart) / sheetWidth, radius * verso.height / height,
+                android.graphics.Path.Direction.CW)
+            flapOutline.transform(reverse)
+            canvas.clipPath(flapOutline)
+            canvas.drawColor(0xFFF4F0E7.toInt())
+            canvas.drawBitmap(verso, reverse, paint)
+            canvas.drawPath(flapOutline, rim)
 
             val glossEnd = project(axis.middle - axis.normal * extent)
             fun tone(alpha: Int, color: Int) = (alpha * strength).toInt().shl(24) or color
@@ -283,6 +304,14 @@ private class PageFold {
         } finally {
             canvas.restoreToCount(frame)
         }
+    }
+
+    private fun drawBook(canvas: android.graphics.Canvas, bitmap: Bitmap) {
+        val layer = canvas.save()
+        canvas.clipPath(outlines)
+        canvas.drawBitmap(bitmap, null, face, paint)
+        canvas.drawPath(outlines, rim)
+        canvas.restoreToCount(layer)
     }
 
     private fun makePath(points: List<Offset>) {
