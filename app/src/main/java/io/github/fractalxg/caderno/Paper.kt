@@ -73,7 +73,8 @@ internal fun Paper(
     onRubMotion: (Float, Float, Long) -> Unit,
     onRubEnd: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    onActivate: () -> Unit = {}
 ) {
     val shape = RoundedCornerShape(22.dp)
     val context = LocalContext.current
@@ -181,6 +182,7 @@ internal fun Paper(
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                         if (pointer == -1 && event.isPen(index)) {
+                            onActivate()
                             active.clear()
                             shapePreview = null
                             holdAnchor = null

@@ -8,7 +8,7 @@ Aplicativo Android de anotações manuscritas com caneta digital. As notas ficam
 
 - **Nova nota** — escolha sulfite, papel com linhas ou pontilhado. O ícone de papel no editor muda o tipo e o espaçamento da página aberta, com prévia.
 - **Escrita** — escolha lápis, caneta ou marca-texto. A espessura e a cor podem ser ajustadas por ferramenta, e o marca-texto tem controle de intensidade. A variação com pressão depende do aparelho e da caneta. A borracha clareia a tinta conforme a ponta passa na área.
-- **Páginas** — deslize o dedo sobre a folha ou use **Anterior** e **Próxima**. Toque na contagem de páginas para ir a uma folha ou definir quantas páginas os botões pulam por vez. A dobra acompanha o dedo e pode ser desligada em **Configurações**. Pelo editor, é possível selecionar uma ou várias folhas para excluir.
+- **Páginas** — deslize o dedo sobre a folha ou use **Anterior** e **Próxima**. Toque na contagem para ir direto a uma folha. Em retrato, o editor mostra uma página. Em paisagem, abre duas folhas lado a lado e vira o par. A dobra acompanha o dedo e pode ser desligada em **Configurações**. Pelo editor, é possível selecionar uma ou várias folhas para excluir.
 - **Grifos** — use **Pesquisar trecho grifado** para ver recortes agrupados por data. Linhas próximas podem formar um único recorte. Ao tocar em um trecho, o app abre a página e realça a região.
 - **Biblioteca** — fixe notas com o marcador ao lado do título. O menu de três pontos permite editar o título, fazer uma cópia, exportar ou mover a nota para a lixeira. O ícone da lixeira aparece quando há notas a restaurar ou excluir permanentemente.
 - **Exportação** — o PDF reúne todas as páginas. PNG e JPG geram uma imagem por página, reunidas em ZIP quando a nota tem várias folhas. A exportação inclui a escrita, as fontes importadas e as guias do papel.
@@ -42,7 +42,7 @@ Os efeitos são três gravações de folhas virando, sob [CC0 1.0](https://creat
 - [Page Turn — sokworks](https://freesound.org/people/sokworks/sounds/860360/).
 - [page turn - paper book — music_is_wiggly_air](https://freesound.org/people/music_is_wiggly_air/sounds/783672/).
 
-Os saltos com várias páginas usam um recorte de [Quick Page Flipping — lexjharold](https://freesound.org/people/lexjharold/sounds/732601/), sob CC0 1.0.
+A virada de duas folhas em paisagem usa um recorte de [Quick Page Flipping — lexjharold](https://freesound.org/people/lexjharold/sounds/732601/), sob CC0 1.0.
 
 A distinção entre o ruído contínuo de atrito e os transientes da flexão do papel foi baseada no estudo [Real-Time Sound Synthesis for Paper Material Based on Geometric Analysis](https://diglib.eg.org/items/e8a58682-eac7-4d77-a2df-157dc4e1f5a4).
 

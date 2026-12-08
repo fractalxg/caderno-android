@@ -2,6 +2,7 @@ package io.github.fractalxg.caderno
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -48,9 +49,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -233,7 +236,9 @@ private fun Notebook(
             }
         } else {
             key(note.id) {
-                NoteEditor(note, Modifier.widthIn(max = 840.dp).fillMaxWidth(), update = { change ->
+                val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+                val editor = if (landscape) Modifier.fillMaxWidth() else Modifier.widthIn(max = 840.dp).fillMaxWidth()
+                NoteEditor(note, editor, landscape = landscape, update = { change ->
                     notes.find { it.id == note.id }?.let { current ->
                         val changed = change(current)
                         if (changed !== current) save(changed)
@@ -455,7 +460,7 @@ private fun Library(
 
 @Composable
 private fun NoteEditor(
-    note: Note, modifier: Modifier, update: ((Note) -> Note) -> Unit, onAppearance: () -> Unit,
+    note: Note, modifier: Modifier, landscape: Boolean, update: ((Note) -> Note) -> Unit, onAppearance: () -> Unit,
     colors: List<Int>, onColor: (BrushKind, Int) -> Unit, pageSound: PageTurnSound?, eraserSound: EraserMotionSound?,
     markerIntensity: Float, onIntensityChange: (Float) -> Unit, pageCurlEnabled: Boolean,
     openSourcesInitially: Boolean, onInitialSourceHandled: () -> Unit, back: () -> Unit, delete: () -> Unit
@@ -480,37 +485,53 @@ private fun NoteEditor(
     var paperSize by remember { mutableStateOf(IntSize.Zero) }
     val bringPaperIntoView = remember { BringIntoViewRequester() }
     val screenDensity = LocalDensity.current.density
-    val pager = rememberPagerState { note.pages.size + 1 }
-    val settled = pager.settledPage
+    val perSpread = if (landscape) 2 else 1
+    var selectedPage by rememberSaveable { mutableIntStateOf(0) }
+    val pager = key(perSpread) {
+        rememberPagerState(initialPage = selectedPage / perSpread) { spreadCount(note.pages.size + 1, perSpread) }
+    }
+    val firstVisible = (pager.settledPage * perSpread).coerceAtMost(note.pages.size)
+    val activePage = selectedPage.coerceIn(firstVisible, minOf(firstVisible + perSpread - 1, note.pages.size))
+    LaunchedEffect(firstVisible, activePage) {
+        selectedPage = activePage
+    }
     val touch = remember { PageCurlTouch() }
-    var scriptedCurl by remember { mutableStateOf<ScriptedCurl?>(null) }
-    var navigating by remember { mutableStateOf(false) }
+    var scriptedCurl by remember(perSpread) { mutableStateOf<ScriptedCurl?>(null) }
+    var navigating by remember(perSpread) { mutableStateOf(false) }
     var navigationOpen by rememberSaveable { mutableStateOf(false) }
-    var pageStep by rememberSaveable { mutableIntStateOf(1) }
 
-    fun navigate(target: Int) {
+    fun goToPage(page: Int) {
+        if (navigating || pager.isScrollInProgress) return
+        val target = page.coerceIn(0, note.pages.size)
+        scope.launch {
+            pager.scrollToPage(target / perSpread)
+            selectedPage = target
+        }
+    }
+
+    fun turn(direction: Int) {
         val start = pager.settledPage
-        val end = target.coerceIn(0, pager.pageCount - 1)
+        val end = (start + direction).coerceIn(0, pager.pageCount - 1)
         if (navigating || pager.isScrollInProgress || start == end) return
         navigating = true
         scope.launch {
-            val distance = abs(end - start)
             try {
                 if (pageCurlEnabled && paperSize.width > 0 && paperSize.height > 0) {
-                    val route = pageTurnRoute(start, end)
-                    val duration = if (distance == 1) 430 else (450 + distance.coerceAtMost(24) * 32)
-                    val pages = renderCurlPages(context, note, route, paperSize, screenDensity)
-                    if (route.all(pages::containsKey)) {
-                        val motion = Animatable(0f)
-                        scriptedCurl = ScriptedCurl(route, pages, motion.asState(), distance)
-                        if (distance > 1) pageSound?.riffle(duration) else pageSound?.move(0.012f)
-                        motion.animateTo(route.lastIndex.toFloat(), tween(durationMillis = duration, easing = LinearEasing)) {
-                            if (distance == 1) pageSound?.move(value)
+                    val pages = renderCurlPages(context, note, listOf(start, end), paperSize, screenDensity, perSpread)
+                    if (pages.containsKey(start) && pages.containsKey(end)) {
+                        val progress = Animatable(0f)
+                        scriptedCurl = ScriptedCurl(start, end, pages, progress.asState())
+                        val multiple = perSpread == 2
+                        val duration = if (multiple) 640 else 430
+                        if (multiple) pageSound?.riffle(duration) else pageSound?.move(0.012f)
+                        progress.animateTo(1f, tween(durationMillis = duration, easing = LinearEasing)) {
+                            if (!multiple) pageSound?.move(value)
                         }
                     }
                 }
                 pager.scrollToPage(end)
-                if (distance == 1) pageSound?.finish()
+                selectedPage = end * perSpread
+                if (perSpread == 1 || scriptedCurl == null) pageSound?.finish()
                 withFrameNanos { }
             } finally {
                 scriptedCurl = null
@@ -519,12 +540,13 @@ private fun NoteEditor(
         }
     }
 
-    val currentPaper = note.paperFor(settled)
-    val source = note.sources[settled]
-    val originalAspect = storedPageAspect(note.id, source)
-    val pageAspect = remember(originalAspect, source?.fixedPaper, note.pages, settled) {
-        if (source?.fixedPaper == true) PaperAspectRatio
-        else fittedPageAspect(originalAspect, note.pages.getOrNull(settled).orEmpty())
+    val currentPaper = note.paperFor(activePage)
+    val source = note.sources[activePage]
+    val originalAspect = storedPageAspect(note.id, if (landscape) null else source)
+    val pageAspect = remember(landscape, originalAspect, source?.fixedPaper, note.pages, activePage) {
+        if (landscape) 2f * PaperAspectRatio
+        else if (source?.fixedPaper == true) PaperAspectRatio
+        else fittedPageAspect(originalAspect, note.pages.getOrNull(activePage).orEmpty())
     }
     DisposableEffect(eraserSound) { onDispose { eraserSound?.stop() } }
     val dragging by pager.interactionSource.collectIsDraggedAsState()
@@ -541,7 +563,7 @@ private fun NoteEditor(
                 when (update) {
                     is PageTurnMotion.Update.Motion -> pageSound.move(update.progress, update.restart)
                     PageTurnMotion.Update.Retreat -> pageSound.pauseDrag()
-                    PageTurnMotion.Update.Complete -> pageSound.finish()
+                    PageTurnMotion.Update.Complete -> if (perSpread == 2) pageSound.riffle(640) else pageSound.finish()
                     PageTurnMotion.Update.Cancel -> pageSound.stop()
                     null -> Unit
                 }
@@ -622,10 +644,10 @@ private fun NoteEditor(
                 }
                 IconButton(
                     enabled = !pager.isScrollInProgress &&
-                        (pager.currentPage in beforeErasure ||
-                            note.pages.getOrNull(pager.currentPage)?.isNotEmpty() == true),
+                        (activePage in beforeErasure ||
+                            note.pages.getOrNull(activePage)?.isNotEmpty() == true),
                     onClick = {
-                        val index = pager.currentPage
+                        val index = activePage
 
                         val restored = beforeErasure.remove(index)
                         update { current ->
@@ -642,7 +664,7 @@ private fun NoteEditor(
                     Text("Pesquisar trecho grifado", maxLines = 1)
                 }
             }
-            ActiveTool(kind, eraseMode, inkColor, note.sources[pager.currentPage]?.displayTitle) {
+            ActiveTool(kind, eraseMode, inkColor, note.sources[activePage]?.displayTitle) {
                 colorOpen = true
             }
             val sheet = Modifier.fillMaxWidth().aspectRatio(pageAspect).clipToBounds()
@@ -655,54 +677,79 @@ private fun NoteEditor(
                     userScrollEnabled = !navigating,
                     pageSpacing = 12.dp,
                     beyondViewportPageCount = 1
-                ) { index ->
-                    val pagePaper = note.paperFor(index)
-                    Paper(
-                        paperType = pagePaper.type,
-                        noteId = note.id,
-                        source = note.sources[index],
-                        spacing = pagePaper.spacing.forType(pagePaper.type),
-                        strokes = note.pages.getOrNull(index).orEmpty(),
-                        weight = brushWidth,
-                        kind = kind,
-                        inkColor = inkColor,
-                        highlighterIntensity = markerIntensity,
-                        focusedHighlight = focusedHighlight?.takeIf { it.page == index },
-                        eraserSelected = eraseMode,
-                        modifier = Modifier.fillMaxSize(),
-                        enabled = !navigating && !pager.isScrollInProgress && index == pager.settledPage,
-                        onStroke = { stroke ->
-                            beforeErasure.remove(index)
-                            update { current ->
-                                current.withPage(index, current.pages.getOrNull(index).orEmpty() + stroke)
+                ) { spread ->
+                    Row(Modifier.fillMaxSize()) {
+                        for (slot in 0 until perSpread) {
+                            val index = spread * perSpread + slot
+                            if (index > note.pages.size) {
+                                Spacer(Modifier.weight(1f).fillMaxHeight())
+                                continue
                             }
-                        },
-                        onErase = { points, radius, dpInPaper ->
+                            val pagePaper = note.paperFor(index)
+                            Paper(
+                                paperType = pagePaper.type,
+                                noteId = note.id,
+                                source = note.sources[index],
+                                spacing = pagePaper.spacing.forType(pagePaper.type),
+                                strokes = note.pages.getOrNull(index).orEmpty(),
+                                weight = brushWidth,
+                                kind = kind,
+                                inkColor = inkColor,
+                                highlighterIntensity = markerIntensity,
+                                focusedHighlight = focusedHighlight?.takeIf { it.page == index },
+                                eraserSelected = eraseMode,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                enabled = !navigating && !pager.isScrollInProgress && spread == pager.settledPage,
+                                onActivate = { selectedPage = index },
+                                onStroke = { stroke ->
+                                    beforeErasure.remove(index)
+                                    update { current ->
+                                        current.withPage(index, current.pages.getOrNull(index).orEmpty() + stroke)
+                                    }
+                                },
+                                onErase = { points, radius, dpInPaper ->
 
-                            val page = note.pages.getOrNull(index).orEmpty()
-                            val remaining = rubStrokes(page, points, radius, dpInPaper)
-                            if (remaining !== page) {
-                                beforeErasure[index] = page
-                                update { it.withPage(index, remaining) }
-                            }
-                        },
-                        onRubMotion = { dx, dy, time -> eraserSound?.motion(dx, dy, time) },
-                        onRubEnd = { eraserSound?.stop() }
-                    )
+                                    val page = note.pages.getOrNull(index).orEmpty()
+                                    val remaining = rubStrokes(page, points, radius, dpInPaper)
+                                    if (remaining !== page) {
+                                        beforeErasure[index] = page
+                                        update { it.withPage(index, remaining) }
+                                    }
+                                },
+                                onRubMotion = { dx, dy, time -> eraserSound?.motion(dx, dy, time) },
+                                onRubEnd = { eraserSound?.stop() }
+                            )
+                        }
+                    }
+                }
+                if (landscape) {
+                    Box(Modifier.align(Alignment.Center).fillMaxHeight().width(14.dp).background(
+                        Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.18f), Color.Transparent))))
                 }
                 if (pageCurlEnabled) {
-                    PageCurlOverlay(note, pager, paperSize, screenDensity, touch, scriptedCurl, Modifier.matchParentSize())
+                    PageCurlOverlay(note, pager, paperSize, screenDensity, touch, scriptedCurl, perSpread, Modifier.matchParentSize())
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 TextButton(enabled = !navigating && pager.currentPage > 0,
-                    onClick = { navigate(pager.settledPage - pageStep) }) { Text("Anterior") }
+                    onClick = { turn(-1) }) { Text("Anterior") }
                 TextButton(enabled = !navigating && !pager.isScrollInProgress, onClick = { navigationOpen = true }) {
-                    Text("Página ${pager.currentPage + 1} / ${pager.pageCount}", style = MaterialTheme.typography.labelLarge)
+                    val first = pager.currentPage * perSpread + 1
+                    val last = (first + perSpread - 1).coerceAtMost(note.pages.size + 1)
+                    val label = if (first == last) "Página $first" else "Páginas $first–$last"
+                    Text("$label / ${note.pages.size + 1}", style = MaterialTheme.typography.labelLarge)
                 }
                 TextButton(enabled = !navigating && pager.currentPage + 1 < pager.pageCount,
-                    onClick = { navigate(pager.settledPage + pageStep) }) { Text("Próxima") }
+                    onClick = { turn(1) }) { Text("Próxima") }
+            }
+            if (landscape) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    for (index in firstVisible..minOf(firstVisible + 1, note.pages.size)) {
+                        FilterChip(selected = activePage == index, enabled = !navigating && !pager.isScrollInProgress,
+                            onClick = { selectedPage = index }, label = { Text("Página ${index + 1}") })
+                    }
+                }
             }
             TextButton(
                 onClick = { deletePagesOpen = true },
@@ -714,10 +761,9 @@ private fun NoteEditor(
     }
 
     if (navigationOpen) {
-        PageNavigationDialog(pager.settledPage, pager.pageCount, pageStep, onApply = { page, step ->
-            pageStep = step
+        PageNavigationDialog(activePage, note.pages.size + 1, onApply = { page ->
             navigationOpen = false
-            navigate(page)
+            goToPage(page)
         }, onDismiss = { navigationOpen = false })
     }
     if (highlightsOpen) {
@@ -725,11 +771,14 @@ private fun NoteEditor(
             highlightsOpen = false
             focusedHighlight = null
             scope.launch {
-                pager.scrollToPage(excerpt.page)
+                pager.scrollToPage(excerpt.page / perSpread)
+                selectedPage = excerpt.page
                 withFrameNanos { }
                 if (paperSize.width > 0 && paperSize.height > 0) {
-                    val b = excerpt.bounds(paperSize.width.toFloat(), paperSize.height.toFloat(), screenDensity)
-                    bringPaperIntoView.bringIntoView(Rect(b.left, b.top, b.right, b.bottom))
+                    val width = paperSize.width.toFloat() / perSpread
+                    val offset = (excerpt.page % perSpread) * width
+                    val b = excerpt.bounds(width, paperSize.height.toFloat(), screenDensity)
+                    bringPaperIntoView.bringIntoView(Rect(b.left + offset, b.top, b.right + offset, b.bottom))
                 }
                 focusedHighlight = excerpt
             }
@@ -739,29 +788,31 @@ private fun NoteEditor(
         val index = note.firstSourcePage()
         update { it.withSources(imported) }
         scope.launch {
-            snapshotFlow { pager.pageCount }.first { it > index }
-            pager.scrollToPage(index)
+            snapshotFlow { pager.pageCount }.first { it > index / perSpread }
+            pager.scrollToPage(index / perSpread)
+            selectedPage = index
         }
     }
     if (deletePagesOpen) {
-        DeletePagesDialog(note, pager.settledPage, onDelete = { selection ->
-            val oldIndex = pager.settledPage
+        DeletePagesDialog(note, activePage, onDelete = { selection ->
+            val oldIndex = activePage
             val total = (note.pages.size - selection.size).coerceAtLeast(1)
             val target = (oldIndex - selection.count { it < oldIndex }).coerceIn(0, total - 1)
             beforeErasure.clear()
             update { it.withoutPages(selection) }
             deletePagesOpen = false
             scope.launch {
-                snapshotFlow { pager.pageCount }.first { it == total + 1 }
-                pager.scrollToPage(target)
+                snapshotFlow { pager.pageCount }.first { it == spreadCount(total + 1, perSpread) }
+                pager.scrollToPage(target / perSpread)
+                selectedPage = target
             }
         }, onDismiss = { deletePagesOpen = false })
     }
     if (paperOpen) {
         PaperDialog(currentPaper.type, currentPaper.spacing, onApply = { type, spacing ->
-            update { it.withPaper(settled, PagePaper(type, spacing)) }
+            update { it.withPaper(activePage, PagePaper(type, spacing)) }
             paperOpen = false
-        }, onDismiss = { paperOpen = false }, pageNumber = settled + 1)
+        }, onDismiss = { paperOpen = false }, pageNumber = activePage + 1)
     }
     if (deleting) {
         AlertDialog(onDismissRequest = { deleting = false }, title = { Text("Excluir nota?") },

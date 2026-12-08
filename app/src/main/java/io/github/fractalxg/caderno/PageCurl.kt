@@ -2,6 +2,7 @@ package io.github.fractalxg.caderno
 
 import android.graphics.Bitmap
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
@@ -14,7 +15,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -22,12 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.floor
-import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
@@ -51,56 +49,73 @@ internal fun Modifier.observeCurlTouch(touch: PageCurlTouch): Modifier = pointer
     }
 }
 
-/** Large jumps use a bounded number of evenly spaced turns, while short jumps show every sheet. */
-internal fun pageTurnRoute(from: Int, to: Int): List<Int> {
-    val distance = abs(to - from)
-    if (distance == 0) return listOf(from)
-    val stages = minOf(distance, 6)
-    return (0..stages).map { stage ->
-        from + ((to - from).toDouble() * stage / stages).roundToInt()
-    }
-}
+internal fun spreadCount(pages: Int, perSpread: Int): Int = (pages + perSpread - 1) / perSpread
 
 internal data class ScriptedCurl(
-    val route: List<Int>, val pages: Map<Int, Bitmap>, val progress: State<Float>, val distance: Int
+    val from: Int, val to: Int, val pages: Map<Int, Bitmap>, val progress: State<Float>
 )
 
 internal suspend fun renderCurlPages(
-    context: android.content.Context, note: Note, indices: List<Int>, viewport: IntSize, density: Float
+    context: android.content.Context, note: Note, indices: List<Int>, viewport: IntSize, density: Float,
+    perSpread: Int
 ): Map<Int, Bitmap> = withContext(Dispatchers.Default) {
     val brush = InkBrush()
-    val width = viewport.width.toFloat()
-    val aspect = width / viewport.height
-    val textureSize = minOf(1200, maxOf(viewport.width, viewport.height))
+    val sheetWidth = viewport.width.toFloat() / perSpread
+    val aspect = sheetWidth / viewport.height
+    val downscale = minOf(1f, 1450f / maxOf(viewport.width, viewport.height))
+    val textureWidth = (viewport.width * downscale).toInt().coerceAtLeast(perSpread)
+    val textureHeight = (viewport.height * downscale).toInt().coerceAtLeast(1)
+    val textureSize = maxOf(textureWidth / perSpread, textureHeight)
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     buildMap {
-        for (index in indices) {
+        for (spread in indices) {
             ensureActive()
             runCatching {
-                renderNotePage(context, note, index, brush, width, previewPixels = textureSize,
-                    pageAspectOverride = aspect, densityOverride = density)
-            }.getOrNull()?.let { put(index, it) }
+                if (perSpread == 1) {
+                    renderNotePage(context, note, spread, brush, sheetWidth, previewPixels = textureSize,
+                        pageAspectOverride = aspect, densityOverride = density)
+                } else {
+                    Bitmap.createBitmap(textureWidth, textureHeight, Bitmap.Config.ARGB_8888).also { combined ->
+                        val canvas = android.graphics.Canvas(combined)
+                        for (slot in 0 until perSpread) {
+                            val index = spread * perSpread + slot
+                            if (index > note.pages.size) continue
+                            val image = renderNotePage(context, note, index, brush, sheetWidth,
+                                previewPixels = textureSize, pageAspectOverride = aspect, densityOverride = density)
+                            val left = slot * textureWidth.toFloat() / perSpread
+                            val right = (slot + 1) * textureWidth.toFloat() / perSpread
+                            canvas.drawBitmap(image, null, RectF(left, 0f, right, textureHeight.toFloat()), paint)
+                            image.recycle()
+                        }
+                    }
+                }
+            }.getOrNull()?.let { put(spread, it) }
         }
     }
 }
 
-private data class CurlTextureKey(
-    val strokes: List<PenStroke>, val source: PageSource?, val paper: PagePaper,
-    val viewport: IntSize, val density: Float
-)
+private data class CurlSheet(val strokes: List<PenStroke>, val source: PageSource?, val paper: PagePaper)
+
+private data class CurlTextureKey(val sheets: List<CurlSheet?>, val viewport: IntSize, val density: Float)
 
 private data class CachedCurlPage(val key: CurlTextureKey, val texture: Bitmap)
 
 @Composable
 internal fun PageCurlOverlay(
     note: Note, pager: PagerState, viewport: IntSize, density: Float, touch: PageCurlTouch,
-    scripted: ScriptedCurl?, modifier: Modifier = Modifier
+    scripted: ScriptedCurl?, perSpread: Int, modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val current = pager.settledPage
-    val keys = remember(current, note.pages, note.sources, note.pagePapers, note.paperType, note.paperSpacing, viewport, density) {
+    val keys = remember(current, note.pages, note.sources, note.pagePapers, note.paperType, note.paperSpacing, viewport, density, perSpread) {
         if (viewport.width < 1 || viewport.height < 1) emptyMap()
-        else ((current - 1).coerceAtLeast(0)..(current + 1).coerceAtMost(note.pages.size)).associateWith { index ->
-            CurlTextureKey(note.pages.getOrNull(index).orEmpty(), note.sources[index], note.paperFor(index), viewport, density)
+        else ((current - 1).coerceAtLeast(0)..(current + 1).coerceAtMost(pager.pageCount - 1)).associateWith { spread ->
+            val sheets = List(perSpread) { slot ->
+                val index = spread * perSpread + slot
+                if (index > note.pages.size) null
+                else CurlSheet(note.pages.getOrNull(index).orEmpty(), note.sources[index], note.paperFor(index))
+            }
+            CurlTextureKey(sheets, viewport, density)
         }
     }
     val textures by produceState<Map<Int, CachedCurlPage>>(emptyMap(), keys) {
@@ -110,22 +125,21 @@ internal fun PageCurlOverlay(
             value = retained
         } else {
             if (value.isNotEmpty() && missing.size == 1 && current in missing) delay(140)
-            val drawn = renderCurlPages(context, note, missing.toList(), viewport, density)
+            val drawn = renderCurlPages(context, note, missing.toList(), viewport, density, perSpread)
                 .mapValues { (index, bitmap) -> CachedCurlPage(keys.getValue(index), bitmap) }
             value = retained + drawn
         }
     }
-    val mesh = remember { CurlMesh() }
+    val fold = remember { PageFold() }
+    val backdrop = MaterialTheme.colorScheme.background.toArgb()
     Canvas(modifier) {
         val from: Int
         val to: Int
         val progress: Float
         if (scripted != null) {
-            val position = scripted.progress.value
-            val stage = floor(position).toInt().coerceIn(0, scripted.route.lastIndex - 1)
-            from = scripted.route[stage]
-            to = scripted.route[stage + 1]
-            progress = (position - stage).coerceIn(0f, 1f)
+            from = scripted.from
+            to = scripted.to
+            progress = scripted.progress.value
         } else {
             from = pager.settledPage
             val displacement = pager.currentPage - from + pager.currentPageOffsetFraction
@@ -138,123 +152,141 @@ internal fun PageCurlOverlay(
         val next = (scripted?.pages?.get(to) ?: textures[to]?.takeIf { it.key == keys[to] }?.texture)
             ?: return@Canvas
         drawContext.canvas.nativeCanvas.let { native ->
-            mesh.draw(native, front, next, size.width, size.height, progress,
+            fold.draw(native, front, next, size.width, size.height, progress,
                 forward = from < to, anchor = if (scripted == null) touch.startY else 0.7f,
-                drag = if (scripted == null) touch.dragY else -0.045f, stack = (scripted?.distance ?: 1) > 1)
+                drag = if (scripted == null) touch.dragY else -0.045f, spread = perSpread == 2, backdrop = backdrop)
         }
     }
 }
 
-private class CurlMesh {
-    private val columns = 40
-    private val rows = 14
-    private val points = FloatArray((columns + 1) * (rows + 1) * 2)
-    private val colors = IntArray(points.size / 2)
-    private val paper = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-    private val shadow = Paint(Paint.ANTI_ALIAS_FLAG)
+/** Front and back are distinct clipped surfaces, so folds cannot overlap their own texture. */
+private class PageFold {
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
     private val face = RectF()
-    private val freeEdge = android.graphics.Path()
-    private val corners = android.graphics.Path()
+    private val crop = android.graphics.Path()
+    private val reverse = Matrix()
+    private val source = FloatArray(8)
+    private val destination = FloatArray(8)
 
     fun draw(
         canvas: android.graphics.Canvas, front: Bitmap, next: Bitmap, width: Float, height: Float,
-        progress: Float, forward: Boolean, anchor: Float, drag: Float, stack: Boolean
+        progress: Float, forward: Boolean, anchor: Float, drag: Float, spread: Boolean, backdrop: Int
     ) {
         val frame = canvas.save()
-        corners.rewind()
-        val radiusPx = minOf(width, height) * 0.022f
-        corners.addRoundRect(0f, 0f, width, height, radiusPx, radiusPx, android.graphics.Path.Direction.CW)
-        canvas.clipPath(corners)
         face.set(0f, 0f, width, height)
-        paper.alpha = 255
-        canvas.drawBitmap(next, null, face, paper)
-        val bend = sin(PI * progress).toFloat().coerceAtLeast(0f)
-        val radius = 0.016f + 0.115f * bend
-        val hinge = 1f - progress * 1.23f
+        val cornerRadius = minOf(width, height) * 0.021f
+        crop.rewind()
+        crop.addRoundRect(face, cornerRadius, cornerRadius, android.graphics.Path.Direction.CW)
+        canvas.clipPath(crop)
+        canvas.drawColor(backdrop)
+        canvas.drawBitmap(next, null, face, paint)
+        if (progress >= 0.999f) {
+            canvas.restoreToCount(frame)
+            return
+        }
+
+        // Work from the spine/left edge toward the free edge, then mirror geometry for a backward turn.
         val direction = if (forward) 1f else -1f
-        val slant = ((0.5f - anchor) * 0.16f - drag * 0.42f) * bend
-        val creaseX = (if (forward) hinge else 1f - hinge).coerceIn(0f, 1f) * width
-        val shadowWidth = width * (0.045f + 0.095f * bend)
-        shadow.shader = LinearGradient(creaseX, 0f, creaseX + direction * shadowWidth, 0f,
-            android.graphics.Color.argb((98 * bend).roundToInt(), 0, 0, 0), android.graphics.Color.TRANSPARENT,
-            Shader.TileMode.CLAMP)
-        canvas.drawRect(minOf(creaseX, creaseX + direction * shadowWidth), 0f,
-            maxOf(creaseX, creaseX + direction * shadowWidth), height, shadow)
-        shadow.shader = null
+        fun x(value: Float) = if (forward) value else width - value
+        val envelope = kotlin.math.sin(Math.PI * progress).toFloat()
+        val spine = if (spread) width / 2f else 0f
+        val hinge = width - (width - spine) * progress
+        val tilt = ((0.5f - anchor) * 0.17f - drag * 0.34f) * envelope * (width - spine)
+        val top = (hinge - tilt * anchor).coerceIn(spine, width)
+        val bottom = (hinge + tilt * (1f - anchor)).coerceIn(spine, width)
+        val dx = bottom - top
 
-        if (stack) {
-            shadow.color = android.graphics.Color.argb((92 * bend).roundToInt(), 70, 57, 43)
-            shadow.strokeWidth = 1.5f
-            for (sheet in 1..3) {
-                val edge = creaseX + direction * width * (0.007f * sheet + 0.008f) * bend
-                canvas.drawLine(edge, height * 0.01f, edge + slant * width, height * 0.99f, shadow)
+        fun reflect(edgeY: Float): Offset {
+            val projection = ((width - top) * dx + edgeY * height) / (dx * dx + height * height)
+            return Offset(x(2 * (top + projection * dx) - width), 2 * projection * height - edgeY)
+        }
+
+        val freeTop = reflect(0f)
+        val freeBottom = reflect(height)
+        crop.rewind()
+        crop.moveTo(x(0f), 0f)
+        crop.lineTo(x(top), 0f)
+        crop.lineTo(x(bottom), height)
+        crop.lineTo(x(0f), height)
+        crop.close()
+        val frontLayer = canvas.save()
+        canvas.clipPath(crop)
+        canvas.drawBitmap(front, null, face, paint)
+        canvas.restoreToCount(frontLayer)
+
+        val crease = x((top + bottom) / 2f)
+        val shadowWidth = maxOf(1f, width * 0.11f * envelope)
+        shade.shader = LinearGradient(crease, 0f, crease + direction * shadowWidth, 0f,
+            android.graphics.Color.argb((105 * envelope).toInt(), 0, 0, 0),
+            android.graphics.Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        canvas.drawRect(minOf(crease, crease + direction * shadowWidth), 0f,
+            maxOf(crease, crease + direction * shadowWidth), height, shade)
+        shade.shader = null
+
+        crop.rewind()
+        crop.moveTo(x(top), 0f)
+        crop.lineTo(x(bottom), height)
+        crop.lineTo(freeBottom.x, freeBottom.y)
+        crop.lineTo(freeTop.x, freeTop.y)
+        crop.close()
+        val flap = canvas.save()
+        canvas.clipPath(crop)
+        canvas.drawColor(0xFFF2EEE2.toInt())
+        if (spread) {
+            // The back of the moving sheet is the new page across the spine.
+            val half = next.width / 2f
+            val start = if (forward) 0f else half
+            val end = start + half
+            setCorners(source, Offset(start, 0f), Offset(end, 0f),
+                Offset(end, next.height.toFloat()), Offset(start, next.height.toFloat()))
+            val creaseTop = Offset(x(top), 0f)
+            val creaseBottom = Offset(x(bottom), height)
+            if (forward) setCorners(destination, freeTop, creaseTop, creaseBottom, freeBottom)
+            else setCorners(destination, creaseTop, freeTop, freeBottom, creaseBottom)
+            if (reverse.setPolyToPoly(source, 0, destination, 0, 4)) {
+                canvas.drawBitmap(next, reverse, paint)
             }
         }
-
-        for (row in 0..rows) {
-            val y = row.toFloat() / rows
-            val fold = hinge + (y - anchor) * slant
-            for (column in 0..columns) {
-                val original = column.toFloat() / columns
-                val x = if (forward) original else 1f - original
-                val distance = (x - fold).coerceAtLeast(0f)
-                val angle = (distance / radius).coerceAtMost(PI.toFloat())
-                val depth = radius * (1f - cos(angle))
-                val projectedX = if (x <= fold) x
-                    else fold + radius * sin(angle) - (distance - radius * PI.toFloat()).coerceAtLeast(0f)
-                val vx = if (forward) projectedX else 1f - projectedX
-                val vy = y + depth * ((y - anchor) * 0.21f + drag * 0.7f)
-                val i = row * (columns + 1) + column
-                points[2 * i] = vx * width
-                points[2 * i + 1] = vy * height
-                val shade = (255f - 56f * sin(angle) - 37f * (1f - cos(angle)) / 2f).roundToInt()
-                colors[i] = android.graphics.Color.rgb(shade, shade, shade)
-            }
+        val freeX = (freeTop.x + freeBottom.x) / 2f
+        if (abs(crease - freeX) > 1f) {
+            shade.shader = LinearGradient(freeX, 0f, crease, 0f,
+                intArrayOf(0x0A000000, 0x00261B0D, android.graphics.Color.argb((130 * envelope).toInt(), 34, 24, 14)),
+                floatArrayOf(0f, 0.56f, 1f), Shader.TileMode.CLAMP)
+            canvas.drawRect(0f, 0f, width, height, shade)
+            shade.shader = null
         }
-        val fade = ((1f - progress) / 0.13f).coerceIn(0f, 1f)
-        paper.alpha = (255 * fade).roundToInt()
-        canvas.drawBitmapMesh(front, columns, rows, points, 0, colors, 0, paper)
-
-        val edgeColumn = if (forward) columns else 0
-        freeEdge.rewind()
-        for (row in 0..rows) {
-            val i = 2 * (row * (columns + 1) + edgeColumn)
-            if (row == 0) freeEdge.moveTo(points[i], points[i + 1]) else freeEdge.lineTo(points[i], points[i + 1])
-        }
-        shadow.style = Paint.Style.STROKE
-        shadow.strokeWidth = 1.8f
-        shadow.color = android.graphics.Color.argb((150 * bend * fade).roundToInt(), 250, 243, 222)
-        canvas.drawPath(freeEdge, shadow)
-        shadow.style = Paint.Style.FILL
+        canvas.restoreToCount(flap)
         canvas.restoreToCount(frame)
+    }
+
+    private fun setCorners(target: FloatArray, a: Offset, b: Offset, c: Offset, d: Offset) {
+        target[0] = a.x
+        target[1] = a.y
+        target[2] = b.x
+        target[3] = b.y
+        target[4] = c.x
+        target[5] = c.y
+        target[6] = d.x
+        target[7] = d.y
     }
 }
 
 @Composable
 internal fun PageNavigationDialog(
-    current: Int, count: Int, step: Int, onApply: (page: Int, step: Int) -> Unit, onDismiss: () -> Unit
+    current: Int, count: Int, onApply: (Int) -> Unit, onDismiss: () -> Unit
 ) {
     var destination by remember { mutableStateOf((current + 1).toString()) }
-    var quantity by remember { mutableStateOf(step.coerceIn(1, count).toString()) }
     val page = destination.toIntOrNull()?.takeIf { it in 1..count }
-    val newStep = quantity.toIntOrNull()?.takeIf { it in 1..count }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Navegar pelas páginas") },
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Ir para a página") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(destination, { destination = it }, Modifier.fillMaxWidth(),
-                    label = { Text("Ir para a página") }, supportingText = { Text("De 1 a $count") },
-                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = destination.isNotBlank() && page == null)
-                OutlinedTextField(quantity, { quantity = it }, Modifier.fillMaxWidth(),
-                    label = { Text("Páginas por vez") }, supportingText = { Text("Para os botões Anterior e Próxima") },
-                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = quantity.isNotBlank() && newStep == null)
-            }
+            OutlinedTextField(destination, { destination = it }, Modifier.fillMaxWidth(),
+                label = { Text("Número da página") }, supportingText = { Text("De 1 a $count") },
+                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = destination.isNotBlank() && page == null)
         },
         confirmButton = {
-            TextButton(enabled = page != null && newStep != null, onClick = {
-                if (page != null && newStep != null) onApply(page - 1, newStep)
-            }) { Text("Aplicar") }
+            TextButton(enabled = page != null, onClick = { page?.let { onApply(it - 1) } }) { Text("Ir") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } })
 }
