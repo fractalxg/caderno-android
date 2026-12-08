@@ -50,6 +50,7 @@ import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -71,9 +72,10 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
     var pdfInfo by remember { mutableStateOf<PdfInfo?>(null) }
     var preparingScanner by remember { mutableStateOf(false) }
     var scannerUnavailable by remember { mutableStateOf(false) }
-    var cameraMode by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    var requestedCamera by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    var reviewAsScan by rememberSaveable { mutableStateOf(false) }
+    var cameraOpen by rememberSaveable { mutableStateOf(false) }
+    var scanPages by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var scannerActive by rememberSaveable { mutableStateOf(false) }
+    var stagingScans by remember { mutableStateOf(false) }
     var reviewCamera by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun save(work: suspend () -> List<PageSource>) {
@@ -93,52 +95,61 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
     }
 
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) cameraMode = requestedCamera
+        if (granted) cameraOpen = true
         else message = "Permita o acesso à câmera para tirar uma foto."
-        requestedCamera = null
     }
-    fun openCamera(scanning: Boolean) {
+    fun openCamera() {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            cameraMode = scanning
+            cameraOpen = true
         } else {
-            requestedCamera = scanning
             cameraPermission.launch(Manifest.permission.CAMERA)
         }
     }
     val owner = activity as? LifecycleOwner
-    val capturingScan = cameraMode
-    if (owner != null && capturingScan != null) {
-        RearCameraDialog(owner, scanning = capturingScan, onCaptured = { name ->
-            cameraMode = null
-            reviewAsScan = capturingScan
+    if (owner != null && cameraOpen) {
+        RearCameraDialog(owner, onCaptured = { name ->
+            cameraOpen = false
             reviewCamera = name
-        }, onDismiss = { cameraMode = null })
+        }, onDismiss = { cameraOpen = false })
     }
 
-    val scanner = remember {
-        val options = GmsDocumentScannerOptions.Builder()
-            .setGalleryImportAllowed(true)
-            .setPageLimit(12)
-            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
-            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-            .build()
-        GmsDocumentScanning.getClient(options)
-    }
     val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        scannerActive = false
         if (result.resultCode == Activity.RESULT_OK) {
             val pages = GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pages.orEmpty()
             if (pages.isEmpty()) message = "O scanner não retornou páginas."
-            else save { importer.importScannedPages(pages.map { it.imageUri }) }
+            else {
+                stagingScans = true
+                scope.launch {
+                    try {
+                        val files = importer.stageScans(pages.map { it.imageUri })
+                        scanPages = ArrayList(scanPages + files)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        message = "Não foi possível preparar as páginas escaneadas."
+                    } finally {
+                        stagingScans = false
+                    }
+                }
+            }
         } else if (result.data?.hasExtra(ActivityResultContracts.StartIntentSenderForResult.EXTRA_SEND_INTENT_EXCEPTION) == true) {
             scannerUnavailable = true
         }
     }
     fun openScanner() {
         val host = activity
-        if (host == null || preparingScanner) return
+        if (host == null || preparingScanner || scannerActive || stagingScans) return
         preparingScanner = true
         scope.launch {
             try {
+                val options = GmsDocumentScannerOptions.Builder()
+                    .setGalleryImportAllowed(true)
+                    .setPageLimit(if (scanPages.isEmpty()) 12 else 1)
+                    .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+                    .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+                    .build()
+                val scanner = GmsDocumentScanning.getClient(options)
                 val request = suspendCancellableCoroutine<IntentSenderRequest> { continuation ->
                     scanner.getStartScanIntent(host)
                         .addOnSuccessListener { sender ->
@@ -149,10 +160,12 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
                         }
                         .addOnCanceledListener { continuation.cancel() }
                 }
+                scannerActive = true
                 scanLauncher.launch(request)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                scannerActive = false
                 scannerUnavailable = true
             } finally {
                 preparingScanner = false
@@ -160,12 +173,30 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
         }
     }
 
+    if (scanPages.isNotEmpty()) {
+        ScanReviewDialog(scanPages, importer, busy || preparingScanner || scannerActive || stagingScans,
+            onAdd = ::openScanner,
+            onDiscard = {
+                val discarded = scanPages
+                scanPages = arrayListOf()
+                scope.launch(Dispatchers.IO) { importer.discardScans(discarded) }
+            },
+            onAdvance = {
+                val selected = scanPages
+                save {
+                    val imported = importer.importScannedPages(selected)
+                    scanPages = arrayListOf()
+                    scope.launch(Dispatchers.IO) { importer.discardScans(selected) }
+                    imported
+                }
+            })
+    }
     reviewCamera?.let { name ->
-        PhotoReviewDialog(name, importer, autoScan = reviewAsScan, onImport = { corners ->
+        PhotoReviewDialog(name, importer, onImport = {
             reviewCamera = null
             save {
                 try {
-                    importer.importPhoto(cameraUri(context, name), corners)
+                    importer.importPhoto(cameraUri(context, name))
                 } finally {
                     cameraFile(context, name).delete()
                 }
@@ -221,15 +252,11 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
                     }, modifier = Modifier.fillMaxWidth()) { SourceOption(R.drawable.ic_source_image, "Imagem") }
                     OutlinedButton(onClick = {
                         onDismiss()
-                        openCamera(scanning = true)
+                        openScanner()
                     }, modifier = Modifier.fillMaxWidth()) { SourceOption(R.drawable.ic_source_scan, "Escanear documento") }
                     OutlinedButton(onClick = {
                         onDismiss()
-                        openScanner()
-                    }, modifier = Modifier.fillMaxWidth()) { SourceOption(R.drawable.ic_source_scan, "Scanner avançado") }
-                    OutlinedButton(onClick = {
-                        onDismiss()
-                        openCamera(scanning = false)
+                        openCamera()
                     }, modifier = Modifier.fillMaxWidth()) { SourceOption(R.drawable.ic_source_camera, "Tirar uma foto") }
                     OutlinedButton(onClick = {
                         onDismiss()
@@ -248,20 +275,19 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
             save { importer.capture(bitmap, title) }
         })
     }
-    if (preparingScanner) {
+    if ((preparingScanner || stagingScans) && scanPages.isEmpty()) {
         AlertDialog(onDismissRequest = {}, title = { Text("Preparando scanner") },
             text = { Column {
-                Text("Na primeira vez, o Google Play Services pode baixar o scanner.")
+                Text(if (stagingScans) "Preparando as páginas para revisão." else "Na primeira vez, o Google Play Services pode baixar o scanner.")
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
             } }, confirmButton = {})
     }
     if (scannerUnavailable) {
         AlertDialog(onDismissRequest = { scannerUnavailable = false }, title = { Text("Scanner indisponível") },
-            text = { Text("Use a câmera e a digitalização do Caderno para continuar.") },
-            confirmButton = { TextButton(onClick = { scannerUnavailable = false; openCamera(scanning = true) }) { Text("Usar câmera") } },
-            dismissButton = { TextButton(onClick = { scannerUnavailable = false }) { Text("Cancelar") } })
+            text = { Text("Não foi possível abrir o scanner do Google Play Services. Tente novamente.") },
+            confirmButton = { TextButton(onClick = { scannerUnavailable = false }) { Text("Fechar") } })
     }
-    if (busy) {
+    if (busy && scanPages.isEmpty()) {
         AlertDialog(onDismissRequest = {}, title = { Text("Importando fonte") },
             text = { LinearProgressIndicator(Modifier.fillMaxWidth()) }, confirmButton = {})
     }

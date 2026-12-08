@@ -10,7 +10,6 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
-import androidx.compose.ui.geometry.Offset
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
@@ -62,23 +61,47 @@ internal class SourceImporter(private val context: Context, noteId: String) {
     suspend fun capture(bitmap: Bitmap, title: String): List<PageSource> =
         batch { it.add(save(bitmap, title).copy(fixedPaper = true)) }
 
-    fun readPhoto(uri: Uri): Bitmap = image(uri) ?: throw IOException("Não foi possível abrir a foto.")
+    fun readPhoto(uri: Uri, maxSide: Int = 1800): Bitmap =
+        image(uri, maxSide) ?: throw IOException("Não foi possível abrir a foto.")
 
-    suspend fun importPhoto(uri: Uri, corners: List<Offset>?): List<PageSource> = batch { output ->
-        val photo = readPhoto(uri)
-        val prepared = if (corners == null) photo else try {
-            flattenDocument(photo, corners)
-        } finally {
-            photo.recycle()
-        }
-        output.add(save(prepared, if (corners == null) "Foto" else "Documento escaneado"))
+    suspend fun importPhoto(uri: Uri): List<PageSource> = batch { output ->
+        output.add(save(readPhoto(uri), "Foto"))
     }
 
-    suspend fun importScannedPages(pages: List<Uri>): List<PageSource> = batch { output ->
-        pages.forEachIndexed { index, uri ->
+    private fun stagedScan(name: String): File = File(File(context.cacheDir, "scan-review"), name)
+
+    suspend fun stageScans(uris: List<Uri>): List<String> {
+        val staged = mutableListOf<String>()
+        try {
+            return withContext(Dispatchers.IO) {
+                for (uri in uris) {
+                    currentCoroutineContext().ensureActive()
+                    val name = UUID.randomUUID().toString() + ".jpg"
+                    val target = stagedScan(name)
+                    target.parentFile?.mkdirs()
+                    staged.add(name)
+                    val input = resolver.openInputStream(uri) ?: throw IOException("Não foi possível abrir o escaneamento.")
+                    input.use { source -> target.outputStream().use { source.copyTo(it) } }
+                }
+                staged.toList()
+            }
+        } catch (failure: Exception) {
+            discardScans(staged)
+            throw failure
+        }
+    }
+
+    fun readScanPreview(name: String): Bitmap = readPhoto(Uri.fromFile(stagedScan(name)), maxSide = 540)
+
+    fun discardScans(names: List<String>) {
+        names.forEach { stagedScan(it).delete() }
+    }
+
+    suspend fun importScannedPages(pages: List<String>): List<PageSource> = batch { output ->
+        pages.forEachIndexed { index, name ->
             currentCoroutineContext().ensureActive()
             val title = if (pages.size == 1) "Documento escaneado" else "Documento escaneado · ${index + 1}/${pages.size}"
-            output.add(save(readPhoto(uri), title))
+            output.add(save(readPhoto(Uri.fromFile(stagedScan(name))), title))
         }
     }
 
@@ -101,10 +124,10 @@ internal class SourceImporter(private val context: Context, noteId: String) {
             if (cursor.moveToFirst()) cursor.getString(0) else null
         }?.take(120) ?: "Fonte importada"
 
-    private fun image(uri: Uri): Bitmap? {
+    private fun image(uri: Uri, maxSide: Int = 1800): Bitmap? {
         if (Build.VERSION.SDK_INT >= 28) {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
-                val scale = minOf(1f, 1800f / maxOf(info.size.width, info.size.height))
+                val scale = minOf(1f, maxSide.toFloat() / maxOf(info.size.width, info.size.height))
                 decoder.setTargetSize((info.size.width * scale).roundToInt().coerceAtLeast(1),
                     (info.size.height * scale).roundToInt().coerceAtLeast(1))
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -113,7 +136,7 @@ internal class SourceImporter(private val context: Context, noteId: String) {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
         var sample = 1
-        while (maxOf(options.outWidth, options.outHeight) / sample > 1800) sample *= 2
+        while (maxOf(options.outWidth, options.outHeight) / sample > maxSide) sample *= 2
         options.inJustDecodeBounds = false
         options.inSampleSize = sample
         val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) } ?: return null
