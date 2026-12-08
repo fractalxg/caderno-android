@@ -1,6 +1,5 @@
 package io.github.fractalxg.caderno
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -9,35 +8,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-
-@Composable
-internal fun storedPageAspect(noteId: String, source: PageSource?): Float? {
-    val context = LocalContext.current
-    val resolved = produceState<Float?>(null, noteId, source) {
-        value = source?.aspect
-        if (source != null && source.aspect == null) {
-            value = withContext(Dispatchers.IO) {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(File(sourceDirectory(context, noteId), source.file).path, bounds)
-                if (bounds.outWidth > 0 && bounds.outHeight > 0) bounds.outWidth.toFloat() / bounds.outHeight
-                else null
-            }
-        }
-    }
-    return source?.aspect ?: resolved.value
-}
-
-internal fun fittedPageAspect(sourceAspect: Float?, strokes: List<PenStroke>): Float {
-    if (sourceAspect == null || sourceAspect <= 0f || !sourceAspect.isFinite()) return PaperAspectRatio
-    val lowestInk = strokes.maxOfOrNull { stroke -> stroke.points.maxOfOrNull { it.y } ?: 0f } ?: 0f
-    val height = maxOf(1f / sourceAspect, lowestInk + 0.035f)
-    return (1f / height).coerceIn(0.35f, 3f)
-}
 
 @Composable
 internal fun DeletePagesDialog(note: Note, initialPage: Int, onDelete: (Set<Int>) -> Unit, onDismiss: () -> Unit) {

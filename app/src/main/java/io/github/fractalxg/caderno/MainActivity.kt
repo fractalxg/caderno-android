@@ -547,13 +547,7 @@ private fun NoteEditor(
     }
 
     val currentPaper = note.paperFor(activePage)
-    val source = note.sources[activePage]
-    val originalAspect = storedPageAspect(note.id, if (landscape) null else source)
-    val pageAspect = remember(landscape, originalAspect, source?.fixedPaper, note.pages, activePage) {
-        if (landscape) 2f * PaperAspectRatio
-        else if (source?.fixedPaper == true) PaperAspectRatio
-        else fittedPageAspect(originalAspect, note.pages.getOrNull(activePage).orEmpty())
-    }
+    val pageAspect = PaperAspectRatio * perSpread
     DisposableEffect(eraserSound) { onDispose { eraserSound?.stop() } }
     val dragging by pager.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(pager, pageSound) {

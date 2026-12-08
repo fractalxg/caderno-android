@@ -1,6 +1,7 @@
 package io.github.fractalxg.caderno
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -123,8 +124,23 @@ internal class NoteStore(context: Context) {
                 if (index in pages.indices && sourceFileName.matches(file)) {
                     sources[index] = PageSource(file, source.optString("title", "Fonte importada"),
                         source.optDouble("aspect").toFloat().takeIf { it.isFinite() && it > 0f },
-                        fixedPaper = source.optBoolean("fixedPaper"))
+                        fixedPaper = source.optBoolean("fixedPaper"),
+                        layoutScale = source.optDouble("layoutScale", 1.0).toFloat().takeIf { it > 0f && it <= 1f } ?: 1f)
                 }
+            }
+        }
+        val normalizedPages = if (note.optBoolean("uniformPaper")) pages else pages.toMutableList().apply {
+            for ((index, source) in sources.toMap()) {
+                if (source.fixedPaper || this[index].isEmpty()) continue
+                val sizedSource = if (source.aspect != null) source else {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(File(sourceDirectory(appContext, id), source.file).path, bounds)
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) continue
+                    source.copy(aspect = bounds.outWidth.toFloat() / bounds.outHeight)
+                }
+                val (migratedSource, migratedStrokes) = migrateSourcePlacement(sizedSource, this[index])
+                sources[index] = migratedSource
+                this[index] = migratedStrokes
             }
         }
         val papers = mutableMapOf<Int, PagePaper>()
@@ -137,7 +153,7 @@ internal class NoteStore(context: Context) {
                 papers[index] = PagePaper(type, PaperSpacing(paper.readSpacing("lines"), paper.readSpacing("dots")))
             }
         }
-        Note(id, note.getString("title"), note.getString("transcript"), pages, note.getLong("updated"),
+        Note(id, note.getString("title"), note.getString("transcript"), normalizedPages, note.getLong("updated"),
             paperType, spacing, sources, papers, note.optBoolean("bookmarked"), note.optLong("trashedAt"))
     }.onFailure { Log.e("Caderno", "Falha ao abrir a nota", it) }.getOrNull()
 
@@ -257,14 +273,14 @@ private fun encode(note: Note): String {
     }
     val sources = JSONObject()
     note.sources.forEach { (index, source) ->
-        sources.put(index.toString(), JSONObject().put("file", source.file).put("title", source.title).put("aspect", source.aspect?.toDouble()).put("fixedPaper", source.fixedPaper))
+        sources.put(index.toString(), JSONObject().put("file", source.file).put("title", source.title).put("aspect", source.aspect?.toDouble()).put("fixedPaper", source.fixedPaper).put("layoutScale", source.layoutScale.toDouble()))
     }
     val papers = JSONObject()
     note.pagePapers.forEach { (index, paper) ->
         papers.put(index.toString(), JSONObject().put("type", paper.type.name)
             .put("lines", paper.spacing.lines.toDouble()).put("dots", paper.spacing.dots.toDouble()))
     }
-    return JSONObject().put("bookmarked", note.bookmarked).put("trashedAt", note.trashedAt)
+    return JSONObject().put("uniformPaper", true).put("bookmarked", note.bookmarked).put("trashedAt", note.trashedAt)
         .put("pagePapers", papers).put("sources", sources).put("title", note.title).put("transcript", note.transcript)
         .put("pages", pages).put("updated", note.updated).put("paperType", note.paperType.name)
         .put("lineSpacing", note.paperSpacing.lines.toDouble())

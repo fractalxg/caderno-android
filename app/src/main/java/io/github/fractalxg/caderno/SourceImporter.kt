@@ -26,7 +26,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 internal data class PageSource(
-    val file: String, val title: String, val aspect: Float? = null, val fixedPaper: Boolean = false
+    val file: String, val title: String, val aspect: Float? = null, val fixedPaper: Boolean = false,
+    val layoutScale: Float = 1f
 ) {
     val displayTitle: String
         get() {

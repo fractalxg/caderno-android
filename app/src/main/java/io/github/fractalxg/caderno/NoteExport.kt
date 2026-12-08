@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
@@ -106,8 +105,7 @@ internal fun renderNotePage(
         checkNotNull(BitmapFactory.decodeFile(File(sourceDirectory(context, note.id), it.file).path))
     }
     try {
-        val sourceAspect = source?.aspect ?: background?.let { it.width.toFloat() / it.height }
-        val aspect = pageAspectOverride ?: if (source?.fixedPaper == true) PaperAspectRatio else fittedPageAspect(sourceAspect, strokes)
+        val aspect = pageAspectOverride ?: PaperAspectRatio
         val height = (width / aspect).roundToInt()
         val region = excerpt?.bounds(width, height.toFloat(), density, if (contentOnly) 3f else 12f)
             ?: RectF(0f, 0f, width, height.toFloat())
@@ -117,18 +115,16 @@ internal fun renderNotePage(
         val canvas = Canvas(bitmap)
         canvas.scale(scaleToPreview, scaleToPreview)
         canvas.translate(-region.left, -region.top)
-        if (!contentOnly) canvas.drawColor(if (source == null) paper.type.color.toArgb() else Color.WHITE)
-        if (background != null) {
-            val scale = minOf(width / background.width, height.toFloat() / background.height)
-            val imageWidth = if (source?.fixedPaper == true) width else background.width * scale
-            val imageHeight = if (source?.fixedPaper == true) height.toFloat() else background.height * scale
-            val left = (width - imageWidth) / 2f
-            canvas.drawBitmap(background, null, RectF(left, 0f, left + imageWidth, imageHeight),
-                Paint(Paint.FILTER_BITMAP_FLAG))
-        } else if (!contentOnly) {
+        if (!contentOnly) {
+            canvas.drawColor(paper.type.color.toArgb())
             val guides = paperGuidePath(paper.type, paper.spacing.forType(paper.type),
                 width, height.toFloat(), width, density)
             canvas.drawPath(guides, paperGuidePaint(paper.type))
+        }
+        if (source != null && background != null) {
+            val frame = sourceFrame(source, background.width.toFloat() / background.height, height / width)
+            canvas.drawBitmap(background, null, RectF(frame.left * width, frame.top * width,
+                (frame.left + frame.width) * width, (frame.top + frame.height) * width), Paint(Paint.FILTER_BITMAP_FLAG))
         }
         val (markers, writing) = strokes.partition { it.kind == BrushKind.HIGHLIGHTER }
         if (!contentOnly && markers.isNotEmpty()) {

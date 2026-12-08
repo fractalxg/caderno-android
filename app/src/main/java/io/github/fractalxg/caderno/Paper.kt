@@ -160,8 +160,8 @@ internal fun Paper(
     }
 
     Canvas(
-        modifier.clip(shape).background(if (source == null) paperType.color else Color.White)
-            .paperGuides(if (source == null) paperType else PaperType.BLANK, spacing)
+        modifier.clip(shape).background(paperType.color)
+            .paperGuides(paperType, spacing)
             .border(1.dp, PaperBorderColor, shape)
             .onSizeChanged {
                 val newWidth = it.width.coerceAtLeast(1)
@@ -253,11 +253,14 @@ internal fun Paper(
             }
     ) {
         val pixelSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
-        background?.let { page ->
-            val scale = minOf(size.width / page.width, size.height / page.height)
-            val fitted = if (source?.fixedPaper == true) pixelSize
-                else IntSize((page.width * scale).roundToInt(), (page.height * scale).roundToInt())
-            drawImage(page, dstOffset = IntOffset((pixelSize.width - fitted.width) / 2, 0), dstSize = fitted, filterQuality = FilterQuality.High)
+        if (source != null) background?.let { page ->
+            if (size.width > 0 && size.height > 0) {
+                val frame = sourceFrame(source, page.width.toFloat() / page.height, size.height / size.width)
+                val offset = IntOffset((frame.left * size.width).roundToInt(), (frame.top * size.width).roundToInt())
+                val fitted = IntSize((frame.width * size.width).roundToInt().coerceAtLeast(1),
+                    (frame.height * size.width).roundToInt().coerceAtLeast(1))
+                drawImage(page, dstOffset = offset, dstSize = fitted, filterQuality = FilterQuality.High)
+            }
         }
         val image = cache.update(regularStrokes, pixelSize, density)
         val marked = highlights.update(markerStrokes, pixelSize, density)
