@@ -43,7 +43,7 @@ internal fun flattenDocument(photo: Bitmap, corners: List<Offset>): Bitmap {
     }
 }
 
-internal fun detectDocumentCorners(photo: Bitmap): List<Offset> {
+internal fun detectDocumentCorners(photo: Bitmap): List<Offset>? {
     val scale = 200f / maxOf(photo.width, photo.height)
     val width = (photo.width * scale).roundToInt().coerceAtLeast(1)
     val height = (photo.height * scale).roundToInt().coerceAtLeast(1)
@@ -59,7 +59,7 @@ internal fun detectDocumentCorners(photo: Bitmap): List<Offset> {
     val visited = BooleanArray(luminance.size)
     val queue = IntArray(luminance.size)
     var bestSize = 0
-    var best = defaultDocumentCorners
+    var best: List<Offset>? = null
 
     for (start in luminance.indices) {
         if (visited[start] || luminance[start] < threshold) continue

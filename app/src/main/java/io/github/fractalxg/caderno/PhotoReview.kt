@@ -31,46 +31,65 @@ internal fun cameraFile(context: Context, name: String): File =
 internal fun cameraUri(context: Context, name: String): Uri =
     FileProvider.getUriForFile(context, "${context.packageName}.updates", cameraFile(context, name))
 
+private enum class PhotoReviewMode { PHOTO, SCANNED, CORNERS }
+private data class ScanPreview(val corners: List<Offset>, val image: Result<Bitmap>)
+
 @Composable
 internal fun PhotoReviewDialog(
     name: String, importer: SourceImporter, onImport: (List<Offset>?) -> Unit, onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var scanning by rememberSaveable(name) { mutableStateOf(false) }
+    var mode by rememberSaveable(name) { mutableStateOf(PhotoReviewMode.PHOTO) }
     var savedCorners by rememberSaveable(name) { mutableStateOf<FloatArray?>(null) }
     val photo by produceState<Result<Bitmap>?>(null, name) {
         value = withContext(Dispatchers.IO) { runCatching { importer.readPhoto(cameraUri(context, name)) } }
     }
     val bitmap = photo?.getOrNull()
-    val recommendedCorners by produceState<List<Offset>?>(null, bitmap, scanning) {
-        if (bitmap != null && scanning) {
-            value = withContext(Dispatchers.Default) { detectDocumentCorners(bitmap) }
+    val corners = remember(savedCorners) {
+        savedCorners?.toList()?.chunked(2)?.map { Offset(it[0], it[1]) }
+    }
+    val corrected by produceState<ScanPreview?>(null, bitmap, mode, savedCorners) {
+        value = null
+        if (bitmap != null && mode == PhotoReviewMode.SCANNED) {
+            val result = withContext(Dispatchers.Default) {
+                (corners ?: detectDocumentCorners(bitmap))?.let { detected ->
+                    ScanPreview(detected, runCatching { flattenDocument(bitmap, detected) })
+                }
+            }
+            if (result == null) mode = PhotoReviewMode.CORNERS else value = result
         }
     }
-    val corners = savedCorners?.toList()?.chunked(2)?.map { Offset(it[0], it[1]) }
-        ?: recommendedCorners.orEmpty()
-    val preview = remember(bitmap) { bitmap?.asImageBitmap() }
+    val shown = if (mode == PhotoReviewMode.SCANNED) corrected?.image?.getOrNull() else bitmap
+    val preview = remember(shown) { shown?.asImageBitmap() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (scanning) "Escanear documento" else "Revisar foto") },
+        title = { Text(when (mode) {
+            PhotoReviewMode.PHOTO -> "Revisar foto"
+            PhotoReviewMode.SCANNED -> "Documento escaneado"
+            PhotoReviewMode.CORNERS -> "Ajustar cantos"
+        }) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when {
                     photo?.isFailure == true -> Text("Não foi possível abrir a foto.")
-                    bitmap == null || preview == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    corrected?.image?.isFailure == true && mode == PhotoReviewMode.SCANNED ->
+                        Text("Não foi possível corrigir a perspectiva. Ajuste os cantos e tente de novo.")
+                    shown == null || preview == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     else -> {
-                        if (scanning) {
-                            Text("Arraste os quatro pontos até as bordas do papel. A área marcada será endireitada.")
+                        if (mode == PhotoReviewMode.CORNERS) {
+                            Text(if (corners == null) "As bordas não foram encontradas. Arraste os quatro pontos até os cantos do papel."
+                                else "Arraste os quatro pontos até os cantos do papel.")
                         }
                         BoxWithConstraints(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
-                            val aspect = bitmap.width.toFloat() / bitmap.height
+                            val aspect = shown.width.toFloat() / shown.height
                             val fitWidth = minOf(maxWidth, maxHeight * aspect)
                             Box(Modifier.width(fitWidth).aspectRatio(aspect)
                                 .align(androidx.compose.ui.Alignment.Center)) {
-                                Image(preview, "Foto capturada", Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
-                                if (scanning && corners.size == 4) {
-                                    DocumentHandles(corners) { points ->
+                                Image(preview, if (mode == PhotoReviewMode.SCANNED) "Documento corrigido" else "Foto capturada",
+                                    Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
+                                if (mode == PhotoReviewMode.CORNERS) {
+                                    DocumentHandles(corners ?: defaultDocumentCorners) { points ->
                                         savedCorners = points.flatMap { listOf(it.x, it.y) }.toFloatArray()
                                     }
                                 }
@@ -81,19 +100,34 @@ internal fun PhotoReviewDialog(
             }
         },
         confirmButton = {
-            if (scanning) {
-                TextButton(enabled = bitmap != null && validDocumentCorners(corners),
-                    onClick = { onImport(corners) }) { Text("Adicionar escaneado") }
-            } else {
-                TextButton(enabled = bitmap != null, onClick = { scanning = true }) { Text("Escanear") }
+            when (mode) {
+                PhotoReviewMode.PHOTO -> TextButton(enabled = bitmap != null,
+                    onClick = { mode = PhotoReviewMode.SCANNED }) { Text("Escanear") }
+                PhotoReviewMode.SCANNED -> TextButton(enabled = shown != null && corrected != null,
+                    onClick = { corrected?.let { onImport(it.corners) } }) { Text("Adicionar escaneado") }
+                PhotoReviewMode.CORNERS -> TextButton(
+                    enabled = bitmap != null && validDocumentCorners(corners ?: defaultDocumentCorners),
+                    onClick = {
+                        if (corners == null) savedCorners = defaultDocumentCorners.flatMap { listOf(it.x, it.y) }.toFloatArray()
+                        mode = PhotoReviewMode.SCANNED
+                    }) { Text("Prévia") }
             }
         },
         dismissButton = {
-            if (!scanning) {
-                TextButton(onClick = onDismiss) { Text("Cancelar") }
-                TextButton(enabled = bitmap != null, onClick = { onImport(null) }) { Text("Usar foto") }
-            } else {
-                TextButton(onClick = { scanning = false }) { Text("Voltar") }
+            when (mode) {
+                PhotoReviewMode.PHOTO -> {
+                    TextButton(onClick = onDismiss) { Text("Cancelar") }
+                    TextButton(enabled = bitmap != null, onClick = { onImport(null) }) { Text("Usar foto") }
+                }
+                PhotoReviewMode.SCANNED -> {
+                    TextButton(onClick = { mode = PhotoReviewMode.PHOTO }) { Text("Voltar") }
+                    TextButton(enabled = corrected != null, onClick = {
+                        corrected?.let { savedCorners = it.corners.flatMap { corner -> listOf(corner.x, corner.y) }.toFloatArray() }
+                        mode = PhotoReviewMode.CORNERS
+                    }) { Text("Ajustar cantos") }
+                }
+                PhotoReviewMode.CORNERS ->
+                    TextButton(onClick = { mode = PhotoReviewMode.PHOTO }) { Text("Voltar") }
             }
         }
     )
