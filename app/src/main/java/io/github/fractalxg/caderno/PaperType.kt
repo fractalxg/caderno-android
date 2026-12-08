@@ -43,7 +43,7 @@ internal data class PaperSpacing(val lines: Float = 1f, val dots: Float = 1f) {
 internal fun PaperDialog(
     selected: PaperType?, spacing: PaperSpacing = PaperSpacing(),
     onApply: (PaperType, PaperSpacing) -> Unit, onDismiss: () -> Unit,
-    onAddSource: ((PaperType, PaperSpacing) -> Unit)? = null
+    onAddSource: ((PaperType, PaperSpacing) -> Unit)? = null, pageNumber: Int? = null
 ) {
     var type by rememberSaveable { mutableStateOf(selected ?: PaperType.LINED) }
     var lines by rememberSaveable { mutableFloatStateOf(spacing.lines) }
@@ -54,7 +54,7 @@ internal fun PaperDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (selected == null) "Nova nota" else "Tipo de papel") },
+        title = { Text(if (selected == null) "Nova nota" else pageNumber?.let { "Papel da página $it" } ?: "Tipo de papel") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {

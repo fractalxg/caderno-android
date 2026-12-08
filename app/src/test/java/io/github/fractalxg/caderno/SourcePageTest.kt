@@ -47,6 +47,20 @@ class SourcePageTest {
     }
 
     @Test
+    fun pagePaperPersistsIndependentlyAndFollowsThePageAfterDeletion() {
+        val blank = PagePaper(PaperType.BLANK, PaperSpacing())
+        val dotted = PagePaper(PaperType.DOTTED, PaperSpacing(dots = 1.3f))
+        val note = Note().withPaper(0, blank).withPaper(1, dotted)
+
+        assertEquals(2, note.pages.size)
+        assertEquals(blank, note.paperFor(0))
+        assertEquals(dotted, note.paperFor(1))
+        assertEquals(PaperType.LINED, note.paperFor(2).type)
+        assertEquals(2, note.withSources(listOf(image)).sources.keys.single())
+        assertEquals(dotted, note.withoutPages(setOf(0)).paperFor(0))
+    }
+
+    @Test
     fun importedAspectFitsTheImageAndPreservesExistingInkBelowIt() {
         assertEquals(0.9f, fittedPageAspect(0.9f, emptyList()), 0.001f)
         val stroke = PenStroke(listOf(InkPoint(0.2f, 1.3f, 0L, 0.5f)), 2f)

@@ -4,13 +4,18 @@ import android.content.Context
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 
 internal data class InkPoint(val x: Float, val y: Float, val time: Long, val pressure: Float)
 internal data class PenStroke(
     val points: List<InkPoint>, val weight: Float, val kind: BrushKind = BrushKind.PEN, val color: Int = kind.defaultColor, val opacity: Float = 1f, val smoothing: Float = 1f
 )
+
+internal data class PagePaper(val type: PaperType, val spacing: PaperSpacing)
 
 internal data class Note(
     val id: String = UUID.randomUUID().toString(),
@@ -20,13 +25,26 @@ internal data class Note(
     val updated: Long = System.currentTimeMillis(),
     val paperType: PaperType = PaperType.LINED,
     val paperSpacing: PaperSpacing = PaperSpacing(),
-    val sources: Map<Int, PageSource> = emptyMap()
+    val sources: Map<Int, PageSource> = emptyMap(),
+    val pagePapers: Map<Int, PagePaper> = emptyMap()
 ) {
     val filledPageCount get() = pages.indices.count { pages[it].isNotEmpty() || it in sources }
     val displayTitle get() = title.ifBlank { "Sem título" }
 
+    fun paperFor(index: Int) = pagePapers[index] ?: PagePaper(paperType, paperSpacing)
+
+    fun withPaper(index: Int, paper: PagePaper): Note {
+        require(index in 0..pages.size)
+        if (index in pages.indices && paperFor(index) == paper) return this
+        val updatedPages = if (index == pages.size) pages + listOf(emptyList()) else pages
+        val defaults = PagePaper(paperType, paperSpacing)
+        val papers = if (paper == defaults && index in pages.indices) pagePapers - index
+            else pagePapers + (index to paper)
+        return copy(pages = updatedPages, pagePapers = papers)
+    }
+
     fun firstSourcePage(): Int =
-        if (pages.lastOrNull().isNullOrEmpty() && pages.lastIndex !in sources) pages.lastIndex.coerceAtLeast(0)
+        if (pages.lastOrNull().isNullOrEmpty() && pages.lastIndex !in sources && pages.lastIndex !in pagePapers) pages.lastIndex.coerceAtLeast(0)
         else pages.size
 
     fun withSources(imported: List<PageSource>): Note {
@@ -45,14 +63,16 @@ internal data class Note(
     fun withoutPages(indices: Set<Int>): Note {
         val keptPages = mutableListOf<List<PenStroke>>()
         val keptSources = mutableMapOf<Int, PageSource>()
+        val keptPapers = mutableMapOf<Int, PagePaper>()
         pages.forEachIndexed { index, strokes ->
             if (index !in indices) {
                 sources[index]?.let { keptSources[keptPages.size] = it }
+                pagePapers[index]?.let { keptPapers[keptPages.size] = it }
                 keptPages.add(strokes)
             }
         }
         return if (keptPages.size == pages.size) this
-        else copy(pages = keptPages.ifEmpty { listOf(emptyList()) }, sources = keptSources)
+        else copy(pages = keptPages.ifEmpty { listOf(emptyList()) }, sources = keptSources, pagePapers = keptPapers)
     }
 
     fun withPage(index: Int, strokes: List<PenStroke>): Note {
@@ -102,11 +122,38 @@ internal class NoteStore(context: Context) {
                 }
             }
         }
+        val papers = mutableMapOf<Int, PagePaper>()
+        note.optJSONObject("pagePapers")?.let { entries ->
+            for (key in entries.keys()) {
+                val index = key.toIntOrNull() ?: continue
+                if (index !in pages.indices) continue
+                val paper = entries.optJSONObject(key) ?: continue
+                val type = PaperType.entries.find { it.name == paper.optString("type") } ?: continue
+                papers[index] = PagePaper(type, PaperSpacing(paper.readSpacing("lines"), paper.readSpacing("dots")))
+            }
+        }
         Note(id, note.getString("title"), note.getString("transcript"), pages, note.getLong("updated"),
-            paperType, spacing, sources)
+            paperType, spacing, sources, papers)
     }.onFailure { Log.e("Caderno", "Falha ao abrir a nota", it) }.getOrNull()
 
     fun save(note: Note) = enqueue(note.id, note)
+
+    suspend fun duplicate(note: Note): Note = withContext(Dispatchers.IO) {
+        val duplicate = note.copy(id = UUID.randomUUID().toString(),
+            title = "${note.displayTitle} (cópia)", updated = System.currentTimeMillis())
+        val original = sourceDirectory(appContext, note.id)
+        val target = sourceDirectory(appContext, duplicate.id)
+        try {
+            for (file in note.sources.values.map(PageSource::file).distinct()) {
+                File(original, file).copyTo(File(target, file))
+            }
+            save(duplicate)
+            duplicate
+        } catch (failure: Exception) {
+            target.deleteRecursively()
+            throw failure
+        }
+    }
 
     fun delete(id: String) = enqueue(id, null)
 
@@ -205,7 +252,12 @@ private fun encode(note: Note): String {
     note.sources.forEach { (index, source) ->
         sources.put(index.toString(), JSONObject().put("file", source.file).put("title", source.title).put("aspect", source.aspect?.toDouble()).put("fixedPaper", source.fixedPaper))
     }
-    return JSONObject().put("sources", sources).put("title", note.title).put("transcript", note.transcript)
+    val papers = JSONObject()
+    note.pagePapers.forEach { (index, paper) ->
+        papers.put(index.toString(), JSONObject().put("type", paper.type.name)
+            .put("lines", paper.spacing.lines.toDouble()).put("dots", paper.spacing.dots.toDouble()))
+    }
+    return JSONObject().put("pagePapers", papers).put("sources", sources).put("title", note.title).put("transcript", note.transcript)
         .put("pages", pages).put("updated", note.updated).put("paperType", note.paperType.name)
         .put("lineSpacing", note.paperSpacing.lines.toDouble())
         .put("dotSpacing", note.paperSpacing.dots.toDouble()).toString()

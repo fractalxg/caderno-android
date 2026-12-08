@@ -136,6 +136,7 @@ private fun Notebook(
     var exportId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingExport by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingFormat by rememberSaveable { mutableStateOf<String?>(null) }
+    var copying by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     val messages = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -177,8 +178,24 @@ private fun Notebook(
         val content = Modifier.widthIn(max = 680.dp).fillMaxWidth()
         if (note == null) {
             Library(notes.sortedByDescending(Note::updated), content, onOpen = { selected = it.id },
-                onAppearance = onAppearance, busy = exporting || pendingExport != null,
-                onExport = { exportId = it.id }, onDelete = { deleteId = it.id }) {
+                onAppearance = onAppearance, busy = copying || exporting || pendingExport != null,
+                onExport = { exportId = it.id }, onDelete = { deleteId = it.id },
+                onCopy = { original ->
+                    copying = true
+                    scope.launch {
+                        val message = try {
+                            notes.add(store.duplicate(original))
+                            "Cópia criada."
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            "Não foi possível copiar a nota."
+                        } finally {
+                            copying = false
+                        }
+                        messages.showSnackbar(message)
+                    }
+                }) {
                 creating = true
             }
         } else {
@@ -277,7 +294,7 @@ private fun Notebook(
 @Composable
 private fun Library(
     notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Unit, onAppearance: () -> Unit,
-    busy: Boolean, onExport: (Note) -> Unit, onDelete: (Note) -> Unit, onNew: () -> Unit
+    busy: Boolean, onExport: (Note) -> Unit, onDelete: (Note) -> Unit, onCopy: (Note) -> Unit, onNew: () -> Unit
 ) {
     LazyColumn(
         modifier.fillMaxHeight(),
@@ -308,17 +325,11 @@ private fun Library(
             val label = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(note.updated))
             Card(onClick = { onOpen(note) }, enabled = !busy, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                var menuOpen by remember { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        IconButton(enabled = !busy, onClick = { onExport(note) }) {
-                            Icon(painterResource(R.drawable.ic_export_note), contentDescription = "Exportar nota")
-                        }
-                        IconButton(enabled = !busy, onClick = { onDelete(note) }) {
-                            Icon(painterResource(R.drawable.ic_delete_note), contentDescription = "Excluir nota")
-                        }
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.weight(1f).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(note.displayTitle, style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (note.transcript.isNotBlank()) {
@@ -326,9 +337,25 @@ private fun Library(
                         }
                         Text(label, style = MaterialTheme.typography.bodySmall)
                     }
-                    Column(Modifier.widthIn(min = 64.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(painterResource(note.paperType.icon), contentDescription = note.paperType.title,
+                    Column(Modifier.align(Alignment.Top).widthIn(min = 80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.align(Alignment.End)) {
+                            IconButton(enabled = !busy, onClick = { menuOpen = true }) {
+                                Icon(painterResource(R.drawable.ic_note_menu), contentDescription = "Opções da nota")
+                            }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(text = { Text("Exportar") },
+                                    leadingIcon = { Icon(painterResource(R.drawable.ic_export_note), null) },
+                                    onClick = { menuOpen = false; onExport(note) })
+                                DropdownMenuItem(text = { Text("Fazer uma cópia") },
+                                    leadingIcon = { Icon(painterResource(R.drawable.ic_copy_note), null) },
+                                    onClick = { menuOpen = false; onCopy(note) })
+                                DropdownMenuItem(text = { Text("Excluir") },
+                                    leadingIcon = { Icon(painterResource(R.drawable.ic_delete_note), null) },
+                                    onClick = { menuOpen = false; onDelete(note) })
+                            }
+                        }
+                        val paper = note.paperFor(0).type
+                        Icon(painterResource(paper.icon), contentDescription = paper.title,
                             tint = MaterialTheme.colorScheme.primary)
                         val filled = note.filledPageCount
                         Text(if (filled == 1) "1 página" else "$filled páginas",
@@ -368,6 +395,7 @@ private fun NoteEditor(
     var status by remember { mutableStateOf("") }
     val pager = rememberPagerState { note.pages.size + 1 }
     val settled = pager.settledPage
+    val currentPaper = note.paperFor(settled)
     val source = note.sources[settled]
     val originalAspect = storedPageAspect(note.id, source)
     val pageAspect = remember(originalAspect, source?.fixedPaper, note.pages, settled) {
@@ -402,7 +430,7 @@ private fun NoteEditor(
             TextButton(onClick = back) { Text("‹  Notas") }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { paperOpen = true }) {
-                    Icon(painterResource(note.paperType.icon), contentDescription = "Tipo de papel")
+                    Icon(painterResource(currentPaper.type.icon), contentDescription = "Tipo de papel da página")
                 }
                 IconButton(onClick = { sourcesOpen = true }) {
                     Icon(painterResource(R.drawable.ic_add_source), contentDescription = "Adicionar fonte")
@@ -527,11 +555,12 @@ private fun NoteEditor(
                     pageSpacing = 12.dp,
                     beyondViewportPageCount = 1
                 ) { index ->
+                    val pagePaper = note.paperFor(index)
                     Paper(
-                        paperType = note.paperType,
+                        paperType = pagePaper.type,
                         noteId = note.id,
                         source = note.sources[index],
-                        spacing = note.paperSpacing.forType(note.paperType),
+                        spacing = pagePaper.spacing.forType(pagePaper.type),
                         strokes = note.pages.getOrNull(index).orEmpty(),
                         weight = brushWidth,
                         kind = kind,
@@ -607,13 +636,10 @@ private fun NoteEditor(
         }, onDismiss = { deletePagesOpen = false })
     }
     if (paperOpen) {
-        PaperDialog(note.paperType, note.paperSpacing, onApply = { type, spacing ->
-            update {
-                if (it.paperType == type && it.paperSpacing == spacing) it
-                else it.copy(paperType = type, paperSpacing = spacing)
-            }
+        PaperDialog(currentPaper.type, currentPaper.spacing, onApply = { type, spacing ->
+            update { it.withPaper(settled, PagePaper(type, spacing)) }
             paperOpen = false
-        }, onDismiss = { paperOpen = false })
+        }, onDismiss = { paperOpen = false }, pageNumber = settled + 1)
     }
     if (deleting) {
         AlertDialog(onDismissRequest = { deleting = false }, title = { Text("Excluir nota?") },

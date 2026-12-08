@@ -95,6 +95,7 @@ private fun writeNoteImage(
 private fun renderNotePage(context: Context, note: Note, index: Int, brush: InkBrush): Bitmap {
     val width = 1440f
     val density = width / 680f
+    val paper = note.paperFor(index)
     val strokes = note.pages[index]
     val source = note.sources[index]
     val background = source?.let {
@@ -106,7 +107,7 @@ private fun renderNotePage(context: Context, note: Note, index: Int, brush: InkB
         val height = (width / aspect).roundToInt()
         val bitmap = Bitmap.createBitmap(width.toInt(), height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawColor(if (source == null) note.paperType.color.toArgb() else Color.WHITE)
+        canvas.drawColor(if (source == null) paper.type.color.toArgb() else Color.WHITE)
         if (background != null) {
             val scale = minOf(width / background.width, height.toFloat() / background.height)
             val imageWidth = background.width * scale
@@ -114,9 +115,9 @@ private fun renderNotePage(context: Context, note: Note, index: Int, brush: InkB
             canvas.drawBitmap(background, null, RectF(left, 0f, left + imageWidth, background.height * scale),
                 Paint(Paint.FILTER_BITMAP_FLAG))
         } else {
-            val guides = paperGuidePath(note.paperType, note.paperSpacing.forType(note.paperType),
+            val guides = paperGuidePath(paper.type, paper.spacing.forType(paper.type),
                 width, height.toFloat(), width, density)
-            canvas.drawPath(guides, paperGuidePaint(note.paperType))
+            canvas.drawPath(guides, paperGuidePaint(paper.type))
         }
         for (stroke in strokes) {
             brush.draw(canvas, stroke.points, width, density, stroke.weight, stroke.kind, stroke.color,
