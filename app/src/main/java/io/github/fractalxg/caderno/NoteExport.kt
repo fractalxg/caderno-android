@@ -94,7 +94,8 @@ private fun writeNoteImage(
 
 internal fun renderNotePage(
     context: Context, note: Note, index: Int, brush: InkBrush,
-    width: Float = 1440f, excerpt: HighlightExcerpt? = null
+    width: Float = 1440f, excerpt: HighlightExcerpt? = null,
+    contentOnly: Boolean = false, previewPixels: Int? = null
 ): Bitmap {
     val density = width / 680f
     val paper = note.paperFor(index)
@@ -107,26 +108,28 @@ internal fun renderNotePage(
         val sourceAspect = source?.aspect ?: background?.let { it.width.toFloat() / it.height }
         val aspect = if (source?.fixedPaper == true) PaperAspectRatio else fittedPageAspect(sourceAspect, strokes)
         val height = (width / aspect).roundToInt()
-        val region = excerpt?.bounds(width, height.toFloat(), density)
+        val region = excerpt?.bounds(width, height.toFloat(), density, if (contentOnly) 3f else 12f)
             ?: RectF(0f, 0f, width, height.toFloat())
-        val bitmap = Bitmap.createBitmap(region.width().roundToInt().coerceAtLeast(1),
-            region.height().roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val scaleToPreview = previewPixels?.let { it / maxOf(region.width(), region.height()) } ?: 1f
+        val bitmap = Bitmap.createBitmap((region.width() * scaleToPreview).roundToInt().coerceAtLeast(1),
+            (region.height() * scaleToPreview).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
+        canvas.scale(scaleToPreview, scaleToPreview)
         canvas.translate(-region.left, -region.top)
-        canvas.drawColor(if (source == null) paper.type.color.toArgb() else Color.WHITE)
+        if (!contentOnly) canvas.drawColor(if (source == null) paper.type.color.toArgb() else Color.WHITE)
         if (background != null) {
             val scale = minOf(width / background.width, height.toFloat() / background.height)
             val imageWidth = background.width * scale
             val left = (width - imageWidth) / 2f
             canvas.drawBitmap(background, null, RectF(left, 0f, left + imageWidth, background.height * scale),
                 Paint(Paint.FILTER_BITMAP_FLAG))
-        } else {
+        } else if (!contentOnly) {
             val guides = paperGuidePath(paper.type, paper.spacing.forType(paper.type),
                 width, height.toFloat(), width, density)
             canvas.drawPath(guides, paperGuidePaint(paper.type))
         }
         val (markers, writing) = strokes.partition { it.kind == BrushKind.HIGHLIGHTER }
-        if (markers.isNotEmpty()) {
+        if (!contentOnly && markers.isNotEmpty()) {
             val layer = canvas.saveLayer(region, null)
             markers.forEach { brush.drawStroke(canvas, it, width, density) }
             canvas.restoreToCount(layer)

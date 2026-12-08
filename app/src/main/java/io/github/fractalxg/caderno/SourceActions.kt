@@ -55,6 +55,8 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
     var web by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var pickedDocument by rememberSaveable { mutableStateOf<String?>(null) }
+    var pdfInfo by remember { mutableStateOf<PdfInfo?>(null) }
 
     fun save(work: suspend () -> List<PageSource>) {
         if (busy) return
@@ -73,7 +75,36 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
     }
 
     val document = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) save { importer.import(uri) }
+        if (uri != null) pickedDocument = uri.toString()
+    }
+    LaunchedEffect(pickedDocument) {
+        val uri = pickedDocument?.let(Uri::parse) ?: return@LaunchedEffect
+        pdfInfo = null
+        busy = true
+        try {
+            val info = importer.inspectPdf(uri)
+            if (info == null) {
+                latestImport(importer.import(uri))
+                pickedDocument = null
+            } else {
+                pdfInfo = info
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            pickedDocument = null
+            message = (failure as? IOException)?.message ?: "Não foi possível importar esta fonte."
+        } finally {
+            busy = false
+        }
+    }
+    pdfInfo?.let { info ->
+        PdfPagesDialog(info, onSelect = { pages ->
+            val uri = pickedDocument?.let(Uri::parse)
+            pdfInfo = null
+            pickedDocument = null
+            if (uri != null) save { importer.import(uri, pages) }
+        }, onDismiss = { pdfInfo = null; pickedDocument = null })
     }
     if (open) {
         AlertDialog(

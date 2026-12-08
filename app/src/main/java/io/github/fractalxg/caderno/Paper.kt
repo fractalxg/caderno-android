@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
@@ -64,7 +65,6 @@ internal fun Paper(
     weight: Float,
     kind: BrushKind,
     inkColor: Int,
-    smoothing: Float,
     highlighterIntensity: Float,
     focusedHighlight: HighlightExcerpt?,
     eraserSelected: Boolean,
@@ -222,7 +222,7 @@ internal fun Paper(
                                 } else {
                                     val geometry = shapePreview
                                     onStroke(PenStroke(geometry ?: points, weight, kind, inkColor,
-                                        smoothing = if (geometry == null) smoothing else 0f, intensity = highlighterIntensity,
+                                        smoothing = if (geometry == null) 1f else 0f, intensity = highlighterIntensity,
                                         markedAt = if (kind == BrushKind.HIGHLIGHTER) System.currentTimeMillis() else 0L))
                                 }
                             }
@@ -252,7 +252,7 @@ internal fun Paper(
         background?.let { page ->
             val scale = minOf(size.width / page.width, size.height / page.height)
             val fitted = IntSize((page.width * scale).roundToInt(), (page.height * scale).roundToInt())
-            drawImage(page, dstOffset = IntOffset((pixelSize.width - fitted.width) / 2, 0), dstSize = fitted)
+            drawImage(page, dstOffset = IntOffset((pixelSize.width - fitted.width) / 2, 0), dstSize = fitted, filterQuality = FilterQuality.High)
         }
         val image = cache.update(regularStrokes, pixelSize, density)
         val marked = highlights.update(markerStrokes, pixelSize, density)
@@ -265,13 +265,13 @@ internal fun Paper(
             val rubbing = eraserPoint != null && rubVersion > 0 && rub.stamps.isNotEmpty()
             val inkLayer = if (rubbing) native.saveLayer(0f, 0f, size.width, size.height, null) else -1
             val markerLayer = if (activeHighlight) native.saveLayer(0f, 0f, size.width, size.height, null) else -1
-            marked?.let { drawImage(it, dstSize = pixelSize) }
+            marked?.let { drawImage(it, dstSize = pixelSize, filterQuality = FilterQuality.High) }
             if (activeHighlight) {
                 brush.draw(native, drawing, size.width, density, weight, kind, inkColor,
-                    smoothing = if (geometry == null) smoothing else 0f, intensity = highlighterIntensity)
+                    smoothing = if (geometry == null) 1f else 0f, intensity = highlighterIntensity)
                 native.restoreToCount(markerLayer)
             }
-            image?.let { drawImage(it, dstSize = pixelSize) }
+            image?.let { drawImage(it, dstSize = pixelSize, filterQuality = FilterQuality.High) }
             if (rubbing) {
                 for (stamp in rub.stamps) {
                     native.save()
@@ -282,7 +282,7 @@ internal fun Paper(
                 native.restoreToCount(inkLayer)
             } else if (eraserPoint == null && !activeHighlight) {
                 brush.draw(native, drawing, size.width, density, weight, kind, inkColor,
-                    smoothing = if (geometry == null) smoothing else 0f)
+                    smoothing = if (geometry == null) 1f else 0f)
             }
         }
         if (eraserPoint != null) {
@@ -307,7 +307,7 @@ private fun MotionEvent.isPen(index: Int): Boolean =
 
 internal class InkBrush {
     private val path = Path()
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
         color = InkBlack.toArgb()
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
@@ -318,7 +318,7 @@ internal class InkBrush {
         val tile = Bitmap.createBitmap(tileSize, tileSize, Bitmap.Config.ARGB_8888)
         val random = kotlin.random.Random(343)
         val pixels = IntArray(tileSize * tileSize) {
-            android.graphics.Color.argb(random.nextInt(25, 220), 56, 53, 49)
+            android.graphics.Color.argb(random.nextInt(172, 238), 56, 53, 49)
         }
         tile.setPixels(pixels, 0, tileSize, 0, 0, tileSize, tileSize)
         BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
@@ -450,7 +450,7 @@ private class InkCache(private val brush: InkBrush) {
 
         if (bitmap == null || pixelSize != size || this.density != density) {
             // Bound the backing bitmap on high-density screens.
-            val scale = minOf(1f, 1400f / maxOf(size.width, size.height))
+            val scale = minOf(1.5f, 2200f / maxOf(size.width, size.height))
             val raster = Bitmap.createBitmap(
                 (size.width * scale).roundToInt().coerceAtLeast(1),
                 (size.height * scale).roundToInt().coerceAtLeast(1),

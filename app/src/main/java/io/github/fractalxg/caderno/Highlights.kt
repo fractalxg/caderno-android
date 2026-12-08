@@ -1,6 +1,7 @@
 package io.github.fractalxg.caderno
 
 import android.graphics.RectF
+import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -9,11 +10,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 private const val maxWordGap = 0.024f
@@ -28,8 +31,8 @@ internal data class HighlightExcerpt(
     private val maxY = strokes.maxOf { stroke -> stroke.points.maxOf { it.y } }
     private val weight = strokes.maxOf { it.weight }
 
-    fun bounds(width: Float, height: Float, density: Float): RectF {
-        val padding = weight * density / 2f + 12f * density
+    fun bounds(width: Float, height: Float, density: Float, paddingDp: Float = 12f): RectF {
+        val padding = weight * density / 2f + paddingDp * density
         val left = (minX * width - padding).coerceIn(0f, width - 1f)
         val top = (minY * width - padding).coerceIn(0f, height - 1f)
         val right = (maxX * width + padding).coerceIn(left + 1f, width)
@@ -81,30 +84,75 @@ internal fun groupedHighlights(page: Int, strokes: List<PenStroke>): List<Highli
     }.sortedBy { it.index }
 }
 
-private fun highlightDate(markedAt: Long, today: java.time.LocalDate): String {
-    if (markedAt <= 0L) return "Data e hora indisponíveis"
-    val date = java.time.Instant.ofEpochMilli(markedAt).atZone(java.time.ZoneId.systemDefault())
-    val time = java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(date)
-    return if (date.toLocalDate() == today) "Hoje, $time"
-    else java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy 'às' HH:mm").format(date)
+private fun highlightTime(markedAt: Long) =
+    java.time.Instant.ofEpochMilli(markedAt).atZone(java.time.ZoneId.systemDefault())
+
+private fun Bitmap.containsInkOrImage(): Boolean {
+    val row = IntArray(width)
+    val required = maxOf(2, (width * height) / 700)
+    var content = 0
+    for (y in 0 until height) {
+        getPixels(row, 0, width, 0, y, width, 1)
+        for (pixel in row) {
+            val alpha = pixel ushr 24
+            val darkest = minOf(pixel shr 16 and 255, pixel shr 8 and 255, pixel and 255)
+            if ((255 - darkest) * alpha > 25 * 255 && ++content >= required) return true
+        }
+    }
+    return false
 }
 
 @Composable
 internal fun HighlightsDialog(note: Note, onSelect: (HighlightExcerpt) -> Unit, onDismiss: () -> Unit) {
-    val excerpts = remember(note.pages) {
-        note.pages.flatMapIndexed(::groupedHighlights)
+    val context = LocalContext.current
+    val excerpts by produceState<List<HighlightExcerpt>?>(null, note) {
+        value = withContext(Dispatchers.IO) {
+            val brush = InkBrush()
+            note.pages.flatMapIndexed(::groupedHighlights).filter { excerpt ->
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                runCatching {
+                    val crop = renderNotePage(context, note, excerpt.page, brush, 680f, excerpt,
+                        contentOnly = true, previewPixels = 240)
+                    try { crop.containsInkOrImage() } finally { crop.recycle() }
+                }.getOrDefault(false)
+            }
+        }
     }
     val today = remember { java.time.LocalDate.now() }
+    val groups = remember(excerpts) {
+        excerpts.orEmpty().sortedByDescending { it.markedAt }.groupBy { excerpt ->
+            excerpt.markedAt.takeIf { it > 0 }?.let { highlightTime(it).toLocalDate() }
+        }
+    }
+    var expanded by remember(groups) { mutableStateOf(groups.keys.take(1).toSet()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Trechos grifados") },
         text = {
-            if (excerpts.isEmpty()) {
-                Text("Use o marca-texto para adicionar trechos à lista.")
-            } else {
-                LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(excerpts, key = { "${it.page}:${it.index}" }) { excerpt ->
-                        HighlightPreview(note, excerpt, highlightDate(excerpt.markedAt, today)) { onSelect(excerpt) }
+            when {
+                excerpts == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                groups.isEmpty() -> Text("Nenhum grifo sobre texto, desenho ou imagem.")
+                else -> LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((day, entries) in groups) {
+                        val open = day in expanded
+                        val label = when (day) {
+                            null -> "Data indisponível"
+                            today -> "Hoje"
+                            else -> day.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                        }
+                        item(key = "date:$day") {
+                            OutlinedButton(onClick = { expanded = if (open) expanded - day else expanded + day },
+                                modifier = Modifier.fillMaxWidth()) {
+                                Text(label, Modifier.weight(1f))
+                                Text(if (open) "▴" else "▾")
+                            }
+                        }
+                        if (open) items(entries, key = { "${it.page}:${it.index}" }) { excerpt ->
+                            val time = excerpt.markedAt.takeIf { it > 0 }?.let {
+                                highlightTime(it).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+                            }
+                            HighlightPreview(note, excerpt, time) { onSelect(excerpt) }
+                        }
                     }
                 }
             }
@@ -114,23 +162,25 @@ internal fun HighlightsDialog(note: Note, onSelect: (HighlightExcerpt) -> Unit, 
 }
 
 @Composable
-private fun HighlightPreview(note: Note, excerpt: HighlightExcerpt, date: String, onSelect: () -> Unit) {
+private fun HighlightPreview(note: Note, excerpt: HighlightExcerpt, time: String?, onSelect: () -> Unit) {
     val context = LocalContext.current
     val preview by produceState<ImageBitmap?>(null, note, excerpt) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                renderNotePage(context, note, excerpt.page, InkBrush(), 680f, excerpt).asImageBitmap()
+                renderNotePage(context, note, excerpt.page, InkBrush(), 680f, excerpt, previewPixels = 1200).asImageBitmap()
             }.getOrNull()
         }
     }
     Surface(Modifier.fillMaxWidth().clickable(onClick = onSelect), shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Página ${excerpt.page + 1} · $date", style = MaterialTheme.typography.labelLarge)
+            val title = "Página ${excerpt.page + 1}"
+            Text(if (time == null) title else "$title · $time", style = MaterialTheme.typography.labelLarge)
             preview?.let {
                 Image(it, contentDescription = "Prévia do trecho grifado",
                     modifier = Modifier.fillMaxWidth()
-                        .aspectRatio((it.width.toFloat() / it.height).coerceIn(1.8f, 10f)))
+                        .aspectRatio((it.width.toFloat() / it.height).coerceIn(1.8f, 10f)),
+                    filterQuality = FilterQuality.High)
             }
         }
     }

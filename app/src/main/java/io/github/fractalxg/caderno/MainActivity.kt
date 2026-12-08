@@ -64,8 +64,16 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
+    private var updateRequest by mutableLongStateOf(0L)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.isCadernoUpdate(this)) updateRequest = System.nanoTime()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.isCadernoUpdate(this)) updateRequest = System.nanoTime()
         volumeControlStream = AudioManager.STREAM_MUSIC
         val bars = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
@@ -95,12 +103,12 @@ class MainActivity : ComponentActivity() {
             var colors by remember {
                 mutableStateOf(BrushKind.entries.map { preferences.getInt("ink_" + it.name, it.defaultColor) })
             }
-            var updatesOpen by rememberSaveable { mutableStateOf(false) }
             var markerIntensity by remember { mutableFloatStateOf(preferences.getFloat("marker_intensity", 0.37f)) }
             val scheme = remember(palette) { palette.colors() }
             MaterialTheme(colorScheme = scheme) {
+                val updates = rememberCadernoUpdates(updateRequest)
                 Surface(Modifier.fillMaxSize(), color = scheme.background) {
-                    Notebook(store, { paletteOpen = true }, colors, markerIntensity, { intensity ->
+                    Notebook(store, { paletteOpen = true }, colors, updates, markerIntensity, { intensity ->
                         markerIntensity = intensity
                         preferences.edit().putFloat("marker_intensity", intensity).apply()
                     },
@@ -123,9 +131,8 @@ class MainActivity : ComponentActivity() {
                         eraserSoundEnabled = it
                         if (!it) eraserSound.stop()
                         preferences.edit().putBoolean("eraser_sound", it).apply()
-                    }, onUpdates = { paletteOpen = false; updatesOpen = true }, onDismiss = { paletteOpen = false })
+                    }, onUpdates = { paletteOpen = false; updates.check() }, onDismiss = { paletteOpen = false })
                 }
-                CadernoUpdates(updatesOpen, onCloseCheck = { updatesOpen = false })
             }
         }
     }
@@ -133,7 +140,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Notebook(
-    store: NoteStore, onAppearance: () -> Unit, colors: List<Int>, markerIntensity: Float,
+    store: NoteStore, onAppearance: () -> Unit, colors: List<Int>, updates: UpdateControls, markerIntensity: Float,
     onIntensityChange: (Float) -> Unit, pageSound: PageTurnSound?,
     eraserSound: EraserMotionSound?, onColor: (BrushKind, Int) -> Unit
 ) {
@@ -189,7 +196,8 @@ private fun Notebook(
         if (note == null) {
             val active = notes.filter { it.trashedAt == 0L }
                 .sortedWith(compareByDescending<Note> { it.bookmarked }.thenByDescending { it.updated })
-            Library(active, content, onOpen = { selected = it.id },
+            Library(active, content, updates = updates, hasTrash = notes.any { it.trashedAt != 0L },
+                onOpen = { selected = it.id },
                 onBookmark = { target ->
                     val pinned = target.copy(bookmarked = !target.bookmarked)
                     notes[notes.indexOf(target)] = pinned
@@ -316,7 +324,7 @@ private fun Notebook(
 
 @Composable
 private fun Library(
-    notes: List<Note>, modifier: Modifier, onOpen: (Note) -> Unit, onAppearance: () -> Unit,
+    notes: List<Note>, modifier: Modifier, updates: UpdateControls, hasTrash: Boolean, onOpen: (Note) -> Unit, onAppearance: () -> Unit,
     busy: Boolean, onExport: (Note) -> Unit, onDelete: (Note) -> Unit, onCopy: (Note) -> Unit,
     onBookmark: (Note) -> Unit, onTrash: () -> Unit, onNew: () -> Unit
 ) {
@@ -392,8 +400,24 @@ private fun Library(
                 }
             }
         }
-        FloatingActionButton(onClick = onTrash, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
-            Icon(painterResource(R.drawable.ic_delete_note), contentDescription = "Abrir lixeira")
+        Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+            shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
+            if (updates.available == null) {
+                Text("Versão ${updates.version}", Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    style = MaterialTheme.typography.labelMedium)
+            } else {
+                TextButton(onClick = updates.install) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Versão ${updates.version}", style = MaterialTheme.typography.labelSmall)
+                        Text("Atualização ${updates.available} disponível")
+                    }
+                }
+            }
+        }
+        if (hasTrash) {
+            FloatingActionButton(onClick = onTrash, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+                Icon(painterResource(R.drawable.ic_delete_note), contentDescription = "Abrir lixeira")
+            }
         }
     }
 }
@@ -415,8 +439,6 @@ private fun NoteEditor(
     val inkColor = colors[kind.ordinal]
     val beforeErasure = remember { mutableStateMapOf<Int, List<PenStroke>>() }
     val brushWidth = widths[kind.ordinal]
-    var smoothingByTool by rememberSaveable { mutableStateOf(FloatArray(BrushKind.entries.size) { 1f }) }
-    val smoothing = smoothingByTool[kind.ordinal]
     var deleting by rememberSaveable { mutableStateOf(false) }
     var paperOpen by rememberSaveable { mutableStateOf(false) }
     var deletePagesOpen by rememberSaveable { mutableStateOf(false) }
@@ -502,12 +524,7 @@ private fun NoteEditor(
                     DropdownMenu(expanded = thicknessOpen, onDismissRequest = { thicknessOpen = false }) {
                         Column(Modifier.width(240.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text("Espessura · " + kind.title, style = MaterialTheme.typography.titleSmall)
-                            BrushPreview(kind, brushWidth, inkColor, smoothing, markerIntensity)
-                            if (kind == BrushKind.HIGHLIGHTER) {
-                                Text("Intensidade · ${(markerIntensity * 100).toInt()}%", style = MaterialTheme.typography.titleSmall)
-                                Slider(markerIntensity, onIntensityChange, valueRange = 0.12f..0.70f,
-                                    modifier = Modifier.semantics { contentDescription = "Intensidade do marca-texto" })
-                            }
+                            BrushPreview(kind, brushWidth, inkColor, markerIntensity)
                             Slider(
                                 value = brushWidth,
                                 onValueChange = { value ->
@@ -518,17 +535,11 @@ private fun NoteEditor(
                                     contentDescription = "Espessura da ponta"
                                 }
                             )
-                            Text("Suavização do traço", style = MaterialTheme.typography.titleSmall)
-                            Slider(
-                                value = smoothing,
-                                onValueChange = { value ->
-                                    smoothingByTool = smoothingByTool.copyOf().also { it[kind.ordinal] = value }
-                                },
-                                valueRange = 0f..2f,
-                                modifier = Modifier.fillMaxWidth().semantics {
-                                    contentDescription = "Suavização do traço"
-                                }
-                            )
+                            if (kind == BrushKind.HIGHLIGHTER) {
+                                Text("Intensidade · ${(markerIntensity * 100).toInt()}%", style = MaterialTheme.typography.titleSmall)
+                                Slider(markerIntensity, onIntensityChange, valueRange = 0.12f..0.70f,
+                                    modifier = Modifier.semantics { contentDescription = "Intensidade do marca-texto" })
+                            }
                         }
                     }
                 }
@@ -584,7 +595,6 @@ private fun NoteEditor(
                     weight = brushWidth,
                     kind = kind,
                     inkColor = inkColor,
-                    smoothing = smoothing,
                     highlighterIntensity = markerIntensity,
                     focusedHighlight = focusedHighlight?.takeIf { it.page == index },
                     eraserSelected = eraseMode,
@@ -692,7 +702,7 @@ private val BrushKind.icon: Int get() = when (this) {
 }
 
 @Composable
-private fun BrushPreview(kind: BrushKind, width: Float, inkColor: Int, smoothing: Float, intensity: Float) {
+private fun BrushPreview(kind: BrushKind, width: Float, inkColor: Int, intensity: Float) {
     val brush = remember { InkBrush() }
     val paper = Color(0xFFFAF8EF)
     Surface(shape = RoundedCornerShape(12.dp), color = paper, modifier = Modifier.padding(top = 8.dp)) {
@@ -715,7 +725,7 @@ private fun BrushPreview(kind: BrushKind, width: Float, inkColor: Int, smoothing
                 val native = it.nativeCanvas
                 val layer = if (kind == BrushKind.HIGHLIGHTER) native.saveLayer(0f, 0f, size.width, size.height, null) else -1
                 brush.draw(native, listOf(tip), scale, density, width, kind, inkColor, intensity = intensity)
-                brush.draw(native, sample, scale, density, width, kind, inkColor, smoothing = smoothing, intensity = intensity)
+                brush.draw(native, sample, scale, density, width, kind, inkColor, intensity = intensity)
                 if (layer != -1) native.restoreToCount(layer)
             }
         }

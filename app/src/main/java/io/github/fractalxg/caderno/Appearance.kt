@@ -78,7 +78,6 @@ internal fun AppearanceDialog(
                     Text("Som da borracha", Modifier.weight(1f))
                     Switch(checked = eraserSoundEnabled, onCheckedChange = onEraserSoundChange)
                 }
-                TextButton(onClick = onUpdates) { Text("Atualizações") }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Column(Modifier.selectableGroup()) {
                     for (palette in AppPalette.entries) {
@@ -104,6 +103,11 @@ internal fun AppearanceDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Concluir") } }
+        confirmButton = {
+            Box(Modifier.fillMaxWidth()) {
+                TextButton(onClick = onUpdates, modifier = Modifier.align(Alignment.Center)) { Text("Atualizações") }
+                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.CenterEnd)) { Text("Concluir") }
+            }
+        }
     )
 }

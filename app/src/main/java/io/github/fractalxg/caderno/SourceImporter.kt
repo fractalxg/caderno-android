@@ -30,11 +30,18 @@ internal data class PageSource(
 internal fun sourceDirectory(context: Context, noteId: String) =
     File(File(context.filesDir, "source-pages"), noteId)
 
+internal const val maxPdfPages = 60
+private const val maxFullPdfBytes = 80L * 1024 * 1024
+
+internal data class PdfInfo(val title: String, val count: Int, val bytes: Long) {
+    val canImportAll get() = count in 1..maxPdfPages && bytes <= maxFullPdfBytes
+}
+
 internal class SourceImporter(private val context: Context, noteId: String) {
     private val resolver = context.contentResolver
     private val directory = sourceDirectory(context, noteId)
 
-    suspend fun import(uri: Uri): List<PageSource> = batch { output ->
+    suspend fun import(uri: Uri, selectedPages: List<Int>? = null): List<PageSource> = batch { output ->
         val name = displayName(uri)
         val mime = resolver.getType(uri).orEmpty()
         when {
@@ -42,7 +49,7 @@ internal class SourceImporter(private val context: Context, noteId: String) {
                 val bitmap = image(uri) ?: throw IOException("Não foi possível abrir a imagem.")
                 output.add(save(bitmap, name))
             }
-            mime == "application/pdf" || name.endsWith(".pdf", true) -> pdf(uri, name, output)
+            mime == "application/pdf" || name.endsWith(".pdf", true) -> pdf(uri, name, selectedPages, output)
             mime.startsWith("text/") || listOf(".txt", ".md", ".csv").any { name.endsWith(it, true) } ->
                 text(uri, name, output)
             else -> throw IOException("Escolha uma imagem, um PDF ou um arquivo de texto.")
@@ -89,47 +96,82 @@ internal class SourceImporter(private val context: Context, noteId: String) {
         return resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
     }
 
-    private suspend fun pdf(uri: Uri, title: String, result: MutableList<PageSource>) {
+    suspend fun inspectPdf(uri: Uri): PdfInfo? = withContext(Dispatchers.IO) {
+        val title = displayName(uri)
+        if (resolver.getType(uri) != "application/pdf" && !title.endsWith(".pdf", true)) return@withContext null
+        withPdf(uri) { pdf, bytes -> PdfInfo(title, pdf.pageCount, bytes) }
+    }
+
+    private suspend fun pdf(uri: Uri, title: String, selected: List<Int>?, result: MutableList<PageSource>) {
+        withPdf(uri) { pdf, bytes ->
+            val info = PdfInfo(title, pdf.pageCount, bytes)
+            if ((selected == null || selected.size == pdf.pageCount) && !info.canImportAll) {
+                throw IOException("O PDF completo ultrapassa 60 páginas ou 80 MB. Selecione páginas específicas ou cancele.")
+            }
+            val pages = selected ?: (0 until pdf.pageCount).toList()
+            require(pages.size in 1..maxPdfPages && pages.all { it in 0 until pdf.pageCount })
+            for (index in pages) {
+                currentCoroutineContext().ensureActive()
+                result.add(pdf.openPage(index).use { page ->
+                    val scale = 1600f / maxOf(page.width, page.height)
+                    val bitmap = Bitmap.createBitmap((page.width * scale).roundToInt().coerceAtLeast(1),
+                        (page.height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                    try {
+                        bitmap.eraseColor(Color.WHITE)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmap.setHasAlpha(false)
+                        save(bitmap, "$title · ${index + 1}/${pdf.pageCount}")
+                    } finally {
+                        if (!bitmap.isRecycled) bitmap.recycle()
+                    }
+                })
+            }
+        }
+    }
+
+    private suspend fun <T> withPdf(uri: Uri, block: suspend (PdfRenderer, Long) -> T): T {
+        val descriptor = resolver.openFileDescriptor(uri, "r") ?: throw IOException("Não foi possível abrir o PDF.")
+        val bytes = descriptor.statSize.takeIf { it >= 0L } ?: resolver.query(
+            uri, arrayOf(OpenableColumns.SIZE), null, null, null
+        )?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else -1L } ?: -1L
+        val direct = try {
+            PdfRenderer(descriptor)
+        } catch (_: IllegalArgumentException) {
+            descriptor.close()
+            null
+        } catch (failure: Exception) {
+            descriptor.close()
+            throw IOException("Não foi possível abrir o PDF. Verifique se está protegido por senha.", failure)
+        }
+        if (direct != null) return direct.use { block(it, bytes) }
+
         val temp = File.createTempFile("caderno-source-", ".pdf", context.cacheDir)
         try {
-            val buffer = ByteArray(32768)
-            val limit = 80L * 1024 * 1024
             val input = resolver.openInputStream(uri) ?: throw IOException("Não foi possível abrir o PDF.")
+            val buffer = ByteArray(65536)
             input.use { source ->
                 temp.outputStream().use { target ->
                     var total = 0L
                     while (true) {
                         currentCoroutineContext().ensureActive()
-                        val size = source.read(buffer)
-                        if (size < 0) break
-                        total += size
-                        if (total > limit) throw IOException("O PDF ultrapassa 80 MB.")
-                        target.write(buffer, 0, size)
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > 256L * 1024 * 1024) {
+                            throw IOException("O provedor entrega esse PDF como fluxo. Abra uma cópia local do arquivo para selecionar páginas.")
+                        }
+                        target.write(buffer, 0, count)
                     }
                 }
             }
-            val descriptor = ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY)
+            val local = ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY)
             val renderer = try {
-                PdfRenderer(descriptor)
+                PdfRenderer(local)
             } catch (failure: Exception) {
-                descriptor.close()
+                local.close()
                 throw IOException("Não foi possível abrir o PDF. Verifique se está protegido por senha.", failure)
             }
-            renderer.use { pdf ->
-                if (pdf.pageCount > 60) throw IOException("O PDF ultrapassa 60 páginas.")
-                for (index in 0 until pdf.pageCount) {
-                    currentCoroutineContext().ensureActive()
-                    result.add(pdf.openPage(index).use { page ->
-                        val scale = 1600f / maxOf(page.width, page.height)
-                        val bitmap = Bitmap.createBitmap((page.width * scale).roundToInt().coerceAtLeast(1),
-                            (page.height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-                        bitmap.eraseColor(Color.WHITE)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bitmap.setHasAlpha(false)
-                        save(bitmap, "$title · ${index + 1}/${pdf.pageCount}")
-                    })
-                }
-            }
+            return renderer.use { block(it, temp.length()) }
         } finally {
             temp.delete()
         }
