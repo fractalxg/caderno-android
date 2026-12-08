@@ -27,6 +27,24 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
     private var progress = 0f
     private var lastMotion = 0L
     private val tick = Runnable { syncPlayback() }
+    private val rifflePlayer = MediaPlayer.create(context, R.raw.paper_riffle, attributes, AudioManager.AUDIO_SESSION_ID_GENERATE)
+    private val endRiffle = Runnable {
+        rifflePlayer?.let { player -> if (player.isPlaying) player.pause() }
+    }
+
+    fun riffle(durationMs: Int) {
+        stop()
+        if (isMuted()) return
+        val player = rifflePlayer ?: return
+        runCatching {
+            player.seekTo(0L, MediaPlayer.SEEK_CLOSEST)
+            player.setVolume(0.9f, 0.9f)
+            player.playbackParams = player.playbackParams.setSpeed(
+                (player.duration.toFloat() / durationMs).coerceIn(0.8f, 2.8f))
+            if (!player.isPlaying) player.start()
+            handler.postDelayed(endRiffle, durationMs.toLong() + 40)
+        }
+    }
 
     init {
         for (clip in clips) {
@@ -117,6 +135,8 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
         audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
 
     fun stop() {
+        handler.removeCallbacks(endRiffle)
+        endRiffle.run()
         handler.removeCallbacks(tick)
         active?.let(::silence)
         active = null
@@ -133,6 +153,7 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
 
     override fun close() {
         stop()
+        rifflePlayer?.release()
         clips.forEach { it.release() }
         clips.clear()
     }

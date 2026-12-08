@@ -95,18 +95,19 @@ private fun writeNoteImage(
 internal fun renderNotePage(
     context: Context, note: Note, index: Int, brush: InkBrush,
     width: Float = 1440f, excerpt: HighlightExcerpt? = null,
-    contentOnly: Boolean = false, previewPixels: Int? = null
+    contentOnly: Boolean = false, previewPixels: Int? = null,
+    pageAspectOverride: Float? = null, densityOverride: Float? = null
 ): Bitmap {
-    val density = width / 680f
+    val density = densityOverride ?: width / 680f
     val paper = note.paperFor(index)
-    val strokes = note.pages[index]
+    val strokes = note.pages.getOrNull(index).orEmpty()
     val source = note.sources[index]
     val background = source?.let {
         checkNotNull(BitmapFactory.decodeFile(File(sourceDirectory(context, note.id), it.file).path))
     }
     try {
         val sourceAspect = source?.aspect ?: background?.let { it.width.toFloat() / it.height }
-        val aspect = if (source?.fixedPaper == true) PaperAspectRatio else fittedPageAspect(sourceAspect, strokes)
+        val aspect = pageAspectOverride ?: if (source?.fixedPaper == true) PaperAspectRatio else fittedPageAspect(sourceAspect, strokes)
         val height = (width / aspect).roundToInt()
         val region = excerpt?.bounds(width, height.toFloat(), density, if (contentOnly) 3f else 12f)
             ?: RectF(0f, 0f, width, height.toFloat())

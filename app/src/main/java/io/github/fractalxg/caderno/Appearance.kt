@@ -77,7 +77,8 @@ internal enum class AppPalette(val title: String, val accent: Color, val tint: C
 internal fun AppearanceDialog(
     selected: AppPalette, onSelect: (AppPalette) -> Unit, soundEnabled: Boolean,
     onSoundChange: (Boolean) -> Unit,
-    eraserSoundEnabled: Boolean, onEraserSoundChange: (Boolean) -> Unit, onUpdates: () -> Unit, onDismiss: () -> Unit
+    eraserSoundEnabled: Boolean, onEraserSoundChange: (Boolean) -> Unit, pageCurlEnabled: Boolean, onPageCurlChange: (Boolean) -> Unit,
+    onUpdates: () -> Unit, onDismiss: () -> Unit
 ) {
     var showDark by rememberSaveable { mutableStateOf(selected.isDark) }
     val visiblePalettes = remember(showDark) { AppPalette.entries.filter { it.isDark == showDark } }
@@ -93,6 +94,10 @@ internal fun AppearanceDialog(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Som da borracha", Modifier.weight(1f))
                     Switch(checked = eraserSoundEnabled, onCheckedChange = onEraserSoundChange)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Animação de virar página", Modifier.weight(1f))
+                    Switch(checked = pageCurlEnabled, onCheckedChange = onPageCurlChange)
                 }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Text("Paletas", style = MaterialTheme.typography.titleMedium)
