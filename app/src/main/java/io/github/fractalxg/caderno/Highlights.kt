@@ -16,29 +16,85 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal data class HighlightExcerpt(val page: Int, val index: Int, val stroke: PenStroke) {
+private const val maxWordGap = 0.024f
+
+internal data class HighlightExcerpt(
+    val page: Int, val index: Int, val strokes: List<PenStroke>
+) {
+    val markedAt: Long = strokes.maxOf { it.markedAt }
+    private val minX = strokes.minOf { stroke -> stroke.points.minOf { it.x } }
+    private val maxX = strokes.maxOf { stroke -> stroke.points.maxOf { it.x } }
+    private val minY = strokes.minOf { stroke -> stroke.points.minOf { it.y } }
+    private val maxY = strokes.maxOf { stroke -> stroke.points.maxOf { it.y } }
+    private val weight = strokes.maxOf { it.weight }
+
     fun bounds(width: Float, height: Float, density: Float): RectF {
-        val points = stroke.points
-        val padding = stroke.weight * density / 2f + 12f * density
-        val left = (points.minOf { it.x } * width - padding).coerceIn(0f, width - 1f)
-        val top = (points.minOf { it.y } * width - padding).coerceIn(0f, height - 1f)
-        val right = (points.maxOf { it.x } * width + padding).coerceIn(left + 1f, width)
-        val bottom = (points.maxOf { it.y } * width + padding).coerceIn(top + 1f, height)
+        val padding = weight * density / 2f + 12f * density
+        val left = (minX * width - padding).coerceIn(0f, width - 1f)
+        val top = (minY * width - padding).coerceIn(0f, height - 1f)
+        val right = (maxX * width + padding).coerceIn(left + 1f, width)
+        val bottom = (maxY * width + padding).coerceIn(top + 1f, height)
         return RectF(left, top, right, bottom)
     }
+}
+
+private data class HighlightFragment(val index: Int, val stroke: PenStroke) {
+    val left = stroke.points.minOf { it.x }
+    val right = stroke.points.maxOf { it.x }
+    val top = stroke.points.minOf { it.y }
+    val bottom = stroke.points.maxOf { it.y }
+
+    fun sameLine(other: HighlightFragment): Boolean {
+        val centerGap = kotlin.math.abs((top + bottom - other.top - other.bottom) / 2f)
+        val tolerance = 0.016f + minOf(bottom - top, other.bottom - other.top, 0.025f) * 0.35f
+        val horizontalOverlap = minOf(right, other.right) - maxOf(left, other.left)
+        val verticalGap = maxOf(top, other.top) - minOf(bottom, other.bottom)
+        return centerGap <= tolerance || (horizontalOverlap >= 0.01f && verticalGap <= 0f)
+    }
+}
+
+internal fun groupedHighlights(page: Int, strokes: List<PenStroke>): List<HighlightExcerpt> {
+    val fragments = strokes.mapIndexedNotNull { index, stroke ->
+        if (stroke.kind == BrushKind.HIGHLIGHTER && stroke.points.isNotEmpty()) HighlightFragment(index, stroke)
+        else null
+    }.sortedBy { it.left }
+    val parents = IntArray(fragments.size) { it }
+    fun root(index: Int): Int {
+        var position = index
+        while (parents[position] != position) {
+            parents[position] = parents[parents[position]]
+            position = parents[position]
+        }
+        return position
+    }
+    val nearby = mutableListOf<Int>()
+    fragments.forEachIndexed { index, fragment ->
+        nearby.removeAll { fragments[it].right + maxWordGap < fragment.left }
+        for (candidate in nearby) {
+            if (fragment.sameLine(fragments[candidate])) parents[root(index)] = root(candidate)
+        }
+        nearby.add(index)
+    }
+    return fragments.indices.groupBy(::root).values.map { group ->
+        val members = group.map(fragments::get).sortedBy { it.index }
+        HighlightExcerpt(page, members.first().index, members.map { it.stroke })
+    }.sortedBy { it.index }
+}
+
+private fun highlightDate(markedAt: Long, today: java.time.LocalDate): String {
+    if (markedAt <= 0L) return "Data e hora indisponíveis"
+    val date = java.time.Instant.ofEpochMilli(markedAt).atZone(java.time.ZoneId.systemDefault())
+    val time = java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(date)
+    return if (date.toLocalDate() == today) "Hoje, $time"
+    else java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy 'às' HH:mm").format(date)
 }
 
 @Composable
 internal fun HighlightsDialog(note: Note, onSelect: (HighlightExcerpt) -> Unit, onDismiss: () -> Unit) {
     val excerpts = remember(note.pages) {
-        note.pages.flatMapIndexed { page, strokes ->
-            strokes.mapIndexedNotNull { index, stroke ->
-                if (stroke.kind == BrushKind.HIGHLIGHTER && stroke.points.isNotEmpty()) {
-                    HighlightExcerpt(page, index, stroke)
-                } else null
-            }
-        }
+        note.pages.flatMapIndexed(::groupedHighlights)
     }
+    val today = remember { java.time.LocalDate.now() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Trechos grifados") },
@@ -48,7 +104,7 @@ internal fun HighlightsDialog(note: Note, onSelect: (HighlightExcerpt) -> Unit, 
             } else {
                 LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(excerpts, key = { "${it.page}:${it.index}" }) { excerpt ->
-                        HighlightPreview(note, excerpt) { onSelect(excerpt) }
+                        HighlightPreview(note, excerpt, highlightDate(excerpt.markedAt, today)) { onSelect(excerpt) }
                     }
                 }
             }
@@ -58,7 +114,7 @@ internal fun HighlightsDialog(note: Note, onSelect: (HighlightExcerpt) -> Unit, 
 }
 
 @Composable
-private fun HighlightPreview(note: Note, excerpt: HighlightExcerpt, onSelect: () -> Unit) {
+private fun HighlightPreview(note: Note, excerpt: HighlightExcerpt, date: String, onSelect: () -> Unit) {
     val context = LocalContext.current
     val preview by produceState<ImageBitmap?>(null, note, excerpt) {
         value = withContext(Dispatchers.IO) {
@@ -70,10 +126,11 @@ private fun HighlightPreview(note: Note, excerpt: HighlightExcerpt, onSelect: ()
     Surface(Modifier.fillMaxWidth().clickable(onClick = onSelect), shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Página ${excerpt.page + 1} · Grifo ${excerpt.index + 1}", style = MaterialTheme.typography.labelLarge)
+            Text("Página ${excerpt.page + 1} · $date", style = MaterialTheme.typography.labelLarge)
             preview?.let {
                 Image(it, contentDescription = "Prévia do trecho grifado",
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp, max = 130.dp))
+                    modifier = Modifier.fillMaxWidth()
+                        .aspectRatio((it.width.toFloat() / it.height).coerceIn(1.8f, 10f)))
             }
         }
     }

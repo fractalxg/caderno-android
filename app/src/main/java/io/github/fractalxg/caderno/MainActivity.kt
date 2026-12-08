@@ -353,15 +353,15 @@ private fun Library(
                     var menuOpen by remember { mutableStateOf(false) }
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).heightIn(min = 76.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(note.displayTitle, style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(label, style = MaterialTheme.typography.bodySmall)
-                        }
                         IconToggleButton(checked = note.bookmarked, enabled = !busy, onCheckedChange = { onBookmark(note) }) {
                             Icon(painterResource(if (note.bookmarked) R.drawable.ic_pinned_note else R.drawable.ic_bookmark_note),
                                 contentDescription = if (note.bookmarked) "Desafixar nota" else "Fixar nota",
                                 tint = if (note.bookmarked) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                        }
+                        Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(note.displayTitle, style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(label, style = MaterialTheme.typography.bodySmall)
                         }
                         Column(Modifier.widthIn(min = 56.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -555,8 +555,10 @@ private fun NoteEditor(
                 ) {
                     Icon(painterResource(R.drawable.ic_undo), contentDescription = "Desfazer")
                 }
-                IconButton(onClick = { highlightsOpen = true }) {
-                    Icon(painterResource(R.drawable.ic_find_highlight), contentDescription = "Trechos grifados")
+                TextButton(onClick = { highlightsOpen = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Icon(painterResource(R.drawable.ic_find_highlight), contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Pesquisar trecho grifado", maxLines = 1)
                 }
             }
             ActiveTool(kind, eraseMode, inkColor) { colorOpen = true }

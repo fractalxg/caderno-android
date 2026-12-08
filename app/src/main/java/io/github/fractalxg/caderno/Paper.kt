@@ -222,7 +222,8 @@ internal fun Paper(
                                 } else {
                                     val geometry = shapePreview
                                     onStroke(PenStroke(geometry ?: points, weight, kind, inkColor,
-                                        smoothing = if (geometry == null) smoothing else 0f, intensity = highlighterIntensity))
+                                        smoothing = if (geometry == null) smoothing else 0f, intensity = highlighterIntensity,
+                                        markedAt = if (kind == BrushKind.HIGHLIGHTER) System.currentTimeMillis() else 0L))
                                 }
                             }
                             active.clear()
