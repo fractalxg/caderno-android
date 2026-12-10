@@ -98,6 +98,23 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(AppPalette.entries.find { it.name == preferences.getString("palette", null) }
                     ?: AppPalette.LAVENDER)
             }
+            val music = remember { PaletteMusic(applicationContext) }
+            var musicEnabled by remember { mutableStateOf(preferences.getBoolean("palette_music", true)) }
+            DisposableEffect(music) {
+                val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    when (event) {
+                        androidx.lifecycle.Lifecycle.Event.ON_RESUME -> music.setForeground(true)
+                        androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> music.setForeground(false)
+                        else -> Unit
+                    }
+                }
+                lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycle.removeObserver(observer)
+                    music.close()
+                }
+            }
+            LaunchedEffect(palette, musicEnabled) { music.select(palette.takeIf { musicEnabled }) }
             var paletteOpen by rememberSaveable { mutableStateOf(false) }
             var pageSoundEnabled by remember { mutableStateOf(preferences.getBoolean("page_sound", true)) }
             val pageSound = remember { PageTurnSound(applicationContext) }
@@ -137,6 +154,9 @@ class MainActivity : ComponentActivity() {
                     AppearanceDialog(palette, onSelect = {
                         palette = it
                         preferences.edit().putString("palette", it.name).apply()
+                    }, musicEnabled = musicEnabled, onMusicChange = {
+                        musicEnabled = it
+                        preferences.edit().putBoolean("palette_music", it).apply()
                     }, soundEnabled = pageSoundEnabled, onSoundChange = {
                         pageSoundEnabled = it
                         if (!it) pageSound.stop()

@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
@@ -39,18 +41,18 @@ private fun solid(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Flo
         listOf(1f, 0.87f, 1.07f, 0.77f, 0.85f, 0.94f)[index]) }
 }
 
-private data class BookPart(val faces: List<BookFace>, val hinge: Float, val swing: Float)
+private data class BookPart(val faces: List<BookFace>, val hinge: Float, val swing: Float, val leaf: Int = -1)
 
 private val spine = BookPart(solid(-48f,-57f,-12f,-43f,57f,12f,Material.SPINE), 0f, 0f)
-private val back = BookPart(solid(-43f,-57f,-12f,43f,57f,-9f,Material.COVER), -9f, -0.48f)
+private val back = BookPart(solid(-43f,-57f,-12f,43f,57f,-9f,Material.COVER), -9f, -0.74f)
 private val front = BookPart(solid(-43f,-57f,9f,43f,57f,12f,Material.COVER), 9f, 1f)
 private val closedPaper = BookPart(solid(-43f,-53f,-9f,39f,53f,9f,Material.PAPER).filter { face ->
     face.points.any { it.z != face.points.first().z }
 }, 0f, 0f)
-private val loosePaper = List(6) { index ->
-    val z = -8.9f + index * 3f
-    BookPart(solid(-43f,-53f,z,39f - index * 0.13f,53f,z + 2.8f,Material.PAPER),
-        z, (index - 2f) * 0.17f)
+private val loosePaper = List(12) { index ->
+    val z = -8.8f + index * 1.55f
+    BookPart(solid(-43f,-53f,z,39f - index * 0.13f,53f,z + 0.68f,Material.PAPER),
+        z, (index - 4f) * 0.079f, index)
 }
 
 private class BookMotion {
@@ -74,20 +76,25 @@ private class BookMotion {
             roll *= exp(-1.4f * dt)
         }
         val speed = hypot(yawSpeed, pitchSpeed)
-        val gravity = (sin(pitch) * 0.5f + cos(yaw) * 0.23f).coerceAtLeast(0f)
+        val gravity = hypot(sin(pitch), sin(roll) * 0.8f).coerceIn(0f, 1f)
         val movement = ((speed - 0.7f) / 5f).coerceIn(0f, 1f)
-        val target = (movement * (0.30f + 0.53f * gravity) + if (dragging) gravity * 0.4f else 0f)
-            .coerceIn(0f, 0.86f)
+        val target = (movement * (0.42f + 0.42f * gravity) +
+            if (dragging) 0.25f + gravity * 0.92f else 0f).coerceIn(0f, 1.80f)
         openingSpeed = (openingSpeed + (target - opening) * 14f * dt) * exp(-5f * dt)
-        opening = (opening + openingSpeed * dt).coerceIn(0f, 0.9f)
+        opening = (opening + openingSpeed * dt).coerceIn(0f, 1.81f)
     }
 }
 
 private val weave = Random(238).let { random -> List(460) { Offset(random.nextFloat(), random.nextFloat()) } }
 
 @Composable
-internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier = Modifier) {
+internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier = Modifier,
+                              pages: List<android.graphics.Bitmap> = emptyList(), pageIndex: Int = 0) {
     val cover = Color(color)
+    val palette = coverColors.entries.firstOrNull { it.value == color }?.key
+        ?: AppPalette.entries.firstOrNull { it.accent == cover }
+    val textureMatrix = remember { android.graphics.Matrix() }
+    val texturePaint = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG) }
     val motion = remember { BookMotion() }
     LaunchedEffect(motion) {
         var previous = withFrameNanos { it }
@@ -130,16 +137,6 @@ internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier =
         val lift = sin(angle) * 1.6.dp.toPx()
         val scale = minOf(size.height / 172f, size.width / 164f)
         val origin = Offset(center.x, size.height * 0.46f + lift)
-        val shadowCenter = Offset(center.x + 10.dp.toPx(), size.height * 0.91f)
-
-        val shadowRadius = (45f + 18f * abs(cy) + 12f * motion.opening) * scale
-        val contact = shadowCenter + Offset(8f * scale * sy, 0f)
-        scale(1f, 0.18f, pivot = contact) {
-            drawCircle(Brush.radialGradient(0f to Color.Black.copy(alpha = 0.31f),
-                0.42f to Color.Black.copy(alpha = 0.18f), 1f to Color.Transparent,
-                center = contact, radius = shadowRadius), radius = shadowRadius, center = contact)
-        }
-
         fun rotate(point: Point3): Point3 {
             val x = point.x * cy + point.z * sy
             val z = point.z * cy - point.x * sy
@@ -155,6 +152,21 @@ internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier =
             val perspective = 225f / (225f - point.z)
             return origin + Offset(point.x, point.y) * (scale * perspective)
         }
+        val bottom = project(rotate(Point3(0f, 57f, 0f)))
+        val side = project(rotate(Point3(42f, 57f, 0f)))
+        val contact = Offset((bottom.x + 6f * scale).coerceIn(size.width * 0.20f, size.width * 0.80f),
+            (bottom.y + 12f * scale).coerceIn(size.height * 0.68f, size.height * 0.93f))
+        val spread = (side - bottom).getDistance().coerceAtMost(46f * scale)
+        val shadowRadius = 22f * scale + spread * 0.65f + motion.opening * 5f * scale
+        rotate(motion.roll * 9f, pivot = contact) {
+            scale(1f, 0.21f + abs(sin(motion.pitch)) * 0.12f, pivot = contact) {
+                drawCircle(Brush.radialGradient(0f to Color.Black.copy(alpha = 0.43f),
+                    0.31f to Color.Black.copy(alpha = 0.28f), 0.72f to Color.Black.copy(alpha = 0.09f),
+                    1f to Color.Transparent, center = contact, radius = shadowRadius),
+                    radius = shadowRadius, center = contact)
+            }
+        }
+
         val open = motion.opening
         val parts = listOf(back, spine, front) + if (open < 0.018f) listOf(closedPaper) else loosePaper
         val faces = parts.flatMap { part ->
@@ -162,14 +174,14 @@ internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier =
             val c = cos(bend)
             val s = sin(bend)
             part.faces.map { face ->
-                face to face.points.map { point ->
+                Triple(part, face, face.points.map { point ->
                     val x = point.x + 43f
                     val z = point.z - part.hinge
                     rotate(Point3(x * c - z * s - 43f, point.y, x * s + z * c + part.hinge))
-                }
+                })
             }
-        }.sortedBy { (_, points) -> points.sumOf { it.z.toDouble() } }
-        for ((face, rotated) in faces) {
+        }.sortedBy { (_, _, points) -> points.sumOf { it.z.toDouble() } }
+        for ((part, face, rotated) in faces) {
             val p = rotated.map(::project)
             val a = p[1] - p[0]
             val b = p[2] - p[0]
@@ -194,7 +206,24 @@ internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier =
                 return top + (bottom - top) * v
             }
             if (face.material == Material.PAPER && face.points.all { it.z == face.points.first().z }) {
-                for (grain in weave.take(95)) {
+                val image = if (pages.isEmpty()) null else pages[(pageIndex + part.leaf).mod(pages.size)]
+                if (image != null) {
+                    val w = image.width.toFloat()
+                    val h = image.height.toFloat()
+                    val src = floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h)
+                    val dst = FloatArray(8)
+                    val corners = listOf(at(0.035f, 0.025f), at(0.965f, 0.025f),
+                        at(0.965f, 0.975f), at(0.035f, 0.975f))
+                    for ((index, corner) in corners.withIndex()) {
+                        dst[index * 2] = corner.x
+                        dst[index * 2 + 1] = corner.y
+                    }
+                    texturePaint.alpha = (220f + (face.tone - 0.87f) * 150f).toInt().coerceIn(0, 255)
+                    if (textureMatrix.setPolyToPoly(src, 0, dst, 0, 4)) {
+                        drawContext.canvas.nativeCanvas.drawBitmap(image, textureMatrix, texturePaint)
+                    }
+                }
+                for (grain in weave.take(if (image == null) 95 else 28)) {
                     drawLine(Color(0x266D5840), at(grain.x * 0.98f, grain.y),
                         at(grain.x * 0.98f + 0.012f, grain.y), scale * 0.36f)
                 }
@@ -218,6 +247,7 @@ internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier =
                 }
                 val z = face.points.first().z
                 if (face.material == Material.COVER && face.points.all { it.z == z }) {
+                    if (palette != null) drawCoverPattern(palette, c, 0.77f * scale) { at(it.x, it.y) }
                     val inset = Path().apply {
                         val corners = listOf(at(0.09f,0.07f), at(0.91f,0.07f), at(0.91f,0.93f), at(0.09f,0.93f))
                         moveTo(corners[0].x, corners[0].y)

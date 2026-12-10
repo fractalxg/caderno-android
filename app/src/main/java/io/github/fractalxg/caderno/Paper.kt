@@ -300,7 +300,7 @@ internal fun Paper(
         if (focusedHighlight != null && glow.value > 0f) {
             drawRect(Color.Black.copy(alpha = 0.19f * glow.value))
             drawIntoCanvas { canvas ->
-                brush.outlineHighlight(canvas.nativeCanvas, focusedHighlight.strokes,
+                brush.drawHighlightGlow(canvas.nativeCanvas, focusedHighlight.strokes,
                     size.width, size.height, density, glow.value)
             }
         }
@@ -332,30 +332,22 @@ internal class InkBrush {
     private var graphiteColor: Int? = null
     private var graphiteFilter: PorterDuffColorFilter? = null
     private val replaceColor = PorterDuffXfermode(PorterDuff.Mode.SRC)
-    private val highlightCutout = Paint().apply {
-        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
-    }
-
-    fun outlineHighlight(canvas: NativeCanvas, strokes: List<PenStroke>, width: Float, height: Float,
-                         density: Float, pulse: Float) {
-        val rim = canvas.saveLayer(0f, 0f, width, height, null)
-        for ((extra, color, alpha) in listOf(
-            Triple(7f, 0xFFFFB400.toInt(), 0.13f),
-            Triple(4f, 0xFFFFDB00.toInt(), 0.52f),
-            Triple(2f, 0xFFFFF647.toInt(), 0.97f)
-        )) {
+    fun drawHighlightGlow(canvas: NativeCanvas, strokes: List<PenStroke>, width: Float, height: Float,
+                          density: Float, pulse: Float) {
+        val aura = canvas.saveLayer(0f, 0f, width, height, null)
+        for (band in 6 downTo 1) {
+            val alpha = (0.015f + (6 - band) * 0.033f) * pulse
             for (stroke in strokes) {
-                draw(canvas, stroke.points, width, density, stroke.weight + extra, stroke.kind,
-                    color, intensity = alpha * pulse)
+                draw(canvas, stroke.points, width, density, stroke.weight + band * 1.9f, stroke.kind,
+                    0xFFFFC944.toInt(), intensity = alpha)
             }
         }
-        val mask = canvas.saveLayer(0f, 0f, width, height, highlightCutout)
         for (stroke in strokes) {
+            val inner = androidx.compose.ui.graphics.lerp(Color(stroke.color), Color(0xFFFFF199), 0.54f)
             draw(canvas, stroke.points, width, density, stroke.weight, stroke.kind,
-                android.graphics.Color.WHITE, intensity = 1f)
+                inner.toArgb(), intensity = 0.68f * pulse)
         }
-        canvas.restoreToCount(mask)
-        canvas.restoreToCount(rim)
+        canvas.restoreToCount(aura)
     }
 
     fun draw(target: NativeCanvas, points: List<InkPoint>, scale: Float, density: Float,

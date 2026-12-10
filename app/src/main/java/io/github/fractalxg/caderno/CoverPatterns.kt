@@ -1,0 +1,107 @@
+package io.github.fractalxg.caderno
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.luminance
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
+
+private data class CoverMark(val points: List<Offset>, val strength: Float, val filled: Boolean = false)
+
+private val coverPatterns = AppPalette.entries.associateWith { palette ->
+    val random = Random(310 + palette.ordinal)
+    fun point(x: Float, y: Float) = Offset(x, y)
+    fun curve(count: Int = 36, step: (Float) -> Offset) = List(count + 1) { step(it.toFloat() / count) }
+    fun oval(cx: Float, cy: Float, rx: Float, ry: Float, tilt: Float = 0f) = curve { t ->
+        val angle = t * 2f * PI.toFloat()
+        val x = rx * cos(angle)
+        val y = ry * sin(angle)
+        point(cx + x * cos(tilt) - y * sin(tilt), cy + x * sin(tilt) + y * cos(tilt))
+    }
+    fun waves(count: Int, amplitude: Float, frequency: Float) = List(count) { i ->
+        CoverMark(curve { t -> point(0.12f + t * 0.76f, (i + 1f) / (count + 1f) +
+            amplitude * sin(t * frequency + i * 0.58f)) }, if (i % 3 == 0) 0.23f else 0.12f)
+    }
+    fun speckles(count: Int, band: Boolean = false) = List(count) {
+        val x = 0.13f + random.nextFloat() * 0.74f
+        val rawY = random.nextFloat()
+        val y = if (band) 0.29f + x * 0.42f + (rawY - 0.5f) * 0.27f else 0.10f + rawY * 0.80f
+        val r = 0.003f + random.nextFloat() * 0.017f
+        CoverMark(listOf(point(x - r,y), point(x,y-r), point(x+r,y), point(x,y+r)), 0.12f + r * 8f, true)
+    }
+    fun branches(count: Int, leaning: Boolean) = buildList {
+        repeat(count) { i ->
+            val x = (i + 1f) / (count + 1f)
+            val bend = if (leaning) 0.09f else 0.035f
+            add(CoverMark(curve { t -> point(x + bend * sin(t * 5f + i), 0.89f - t * 0.66f) }, 0.23f))
+            for (j in 1..4) {
+                val y = 0.87f - j * 0.12f
+                val dx = if ((j + i) % 2 == 0) 0.07f else -0.07f
+                add(CoverMark(listOf(point(x, y), point(x + dx * 0.6f, y - 0.06f),
+                    point(x + dx, y - 0.13f)), 0.19f))
+            }
+        }
+    }
+    when (palette) {
+        AppPalette.LAVENDER -> waves(10, 0.048f, 7f) + speckles(18)
+        AppPalette.COBALT -> listOf(CoverMark(oval(0.5f,0.48f,0.31f,0.28f),0.26f)) +
+            List(5) { CoverMark(oval(0.5f,0.48f,0.31f,0.05f + it * 0.037f,0.35f),0.15f) }
+        AppPalette.PEONY -> waves(13, 0.11f, 4f)
+        AppPalette.GRAPHITE -> List(12) {
+            val x = 0.15f + random.nextFloat() * 0.70f
+            val y = 0.14f + random.nextFloat() * 0.72f
+            CoverMark(oval(x,y,0.028f + random.nextFloat() * 0.034f,0.03f),0.21f)
+        }
+        AppPalette.APRICOT -> waves(6, 0.06f, 5f) + speckles(35)
+        AppPalette.OCEAN -> waves(7, 0.04f, 12f)
+        AppPalette.FOREST -> branches(5, true)
+        AppPalette.TERRACOTTA -> branches(4, false) + speckles(14)
+        AppPalette.JUNIPER -> List(9) {
+            CoverMark(oval(0.47f,0.54f,0.05f + it*0.039f,0.028f + it*0.025f,-0.18f),0.20f)
+        }
+        AppPalette.HONEY -> waves(16, 0.015f, 9f)
+        AppPalette.MIDNIGHT -> speckles(62, band = true)
+        AppPalette.PLUM -> List(5) { CoverMark(oval(0.50f,0.50f,0.10f + it*0.051f,0.035f + it*0.031f,-0.85f),0.23f) }
+        AppPalette.EMBER -> List(18) { i ->
+            val a = i * PI.toFloat() / 9f
+            CoverMark(curve { t -> point(0.5f + cos(a + t * 0.42f) * t * 0.35f,
+                0.5f + sin(a + t * 0.42f) * t * (0.28f + (i % 4) * 0.032f)) }, 0.20f)
+        }
+        AppPalette.ONYX -> List(7) { CoverMark(oval(0.52f,0.49f,0.20f + it * 0.017f,0.19f + it * 0.020f),0.17f) } + speckles(13)
+        AppPalette.INDIGO -> listOf(CoverMark(oval(0.50f,0.48f,0.16f,0.16f),0.24f)) +
+            List(9) { CoverMark(oval(0.50f,0.50f,0.22f + it*0.016f,0.043f + it*0.004f,-0.45f),0.19f) }
+        AppPalette.PINE -> branches(7, true) + waves(4, 0.015f, 5f)
+        AppPalette.AUBERGINE -> List(20) { i ->
+            val x = 0.15f + (i % 5) * 0.17f
+            val y = 0.19f + (i / 5) * 0.19f
+            CoverMark(oval(x,y,0.045f + (i%3)*0.006f,0.040f),0.19f)
+        }
+        AppPalette.DEEP_TEAL -> speckles(68)
+        AppPalette.WINE -> branches(3, false) + waves(6, 0.027f, 10f)
+        AppPalette.BRONZE -> waves(10, 0.035f, 13f) + speckles(18, band = true)
+    }
+}
+
+internal fun DrawScope.drawCoverPattern(palette: AppPalette, base: Color, lineWidth: Float,
+                                       project: (Offset) -> Offset) {
+    val tone = if (base.luminance() < 0.38f) Color.White else Color(0xFF232039)
+    for (mark in coverPatterns.getValue(palette)) {
+        val path = Path()
+        for ((index, point) in mark.points.withIndex()) {
+            val projected = project(point)
+            if (index == 0) path.moveTo(projected.x, projected.y) else path.lineTo(projected.x, projected.y)
+        }
+        if (mark.filled) {
+            path.close()
+            drawPath(path, tone.copy(alpha = mark.strength))
+        } else {
+            drawPath(path, tone.copy(alpha = mark.strength),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(lineWidth, cap = StrokeCap.Round))
+        }
+    }
+}

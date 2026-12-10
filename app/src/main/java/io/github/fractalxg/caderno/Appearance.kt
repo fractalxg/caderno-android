@@ -1,5 +1,7 @@
 package io.github.fractalxg.caderno
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
@@ -75,6 +77,7 @@ internal enum class AppPalette(val title: String, val accent: Color, val tint: C
 internal fun AppearanceDialog(
     selected: AppPalette, onSelect: (AppPalette) -> Unit, soundEnabled: Boolean,
     onSoundChange: (Boolean) -> Unit,
+    musicEnabled: Boolean, onMusicChange: (Boolean) -> Unit,
     eraserSoundEnabled: Boolean, onEraserSoundChange: (Boolean) -> Unit, pageCurlEnabled: Boolean, onPageCurlChange: (Boolean) -> Unit,
     onUpdates: () -> Unit, onDismiss: () -> Unit
 ) {
@@ -83,6 +86,10 @@ internal fun AppearanceDialog(
         title = { Text("Configurações") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Música da paleta", Modifier.weight(1f))
+                    Switch(checked = musicEnabled, onCheckedChange = onMusicChange)
+                }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Som de página", Modifier.weight(1f))
                     Switch(checked = soundEnabled, onCheckedChange = onSoundChange)
@@ -131,7 +138,11 @@ private fun PaletteCard(palette: AppPalette, selected: Boolean, onSelect: () -> 
         Row(Modifier.width(58.dp).height(35.dp).clip(RoundedCornerShape(7.dp))
             .border(1.dp, theme.outlineVariant, RoundedCornerShape(7.dp))) {
             for (color in listOf(colors.background, colors.primaryContainer, colors.primary)) {
-                Box(Modifier.weight(1f).fillMaxHeight().background(color))
+                Canvas(Modifier.weight(1f).fillMaxHeight().background(color)) {
+                    drawCoverPattern(palette, color, 0.65.dp.toPx()) { p ->
+                        Offset(p.x * size.width, p.y * size.height)
+                    }
+                }
             }
         }
         Text(palette.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
