@@ -1,74 +1,30 @@
 package io.github.fractalxg.caderno
 
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import kotlin.math.PI
-import kotlin.math.sin
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-
-@Composable
-internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier = Modifier) {
-    val cover = Color(color)
-    val animation = rememberInfiniteTransition(label = "Caderno")
-    val phase by animation.animateFloat(0f, 1f,
-        infiniteRepeatable(tween(5200, easing = LinearEasing)), label = "Rotação e flutuação")
-    val shape = RoundedCornerShape(topStart = 5.dp, bottomStart = 5.dp, topEnd = 13.dp, bottomEnd = 13.dp)
-    Box(modifier.fillMaxWidth().height(136.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.align(Alignment.BottomCenter).size(106.dp, 22.dp)) {
-            drawOval(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.26f), Color.Transparent),
-                center = center, radius = size.width / 2), Offset.Zero, Size(size.width, size.height))
-        }
-        Box(Modifier.size(84.dp, 107.dp).graphicsLayer {
-            val angle = phase * 360f
-            rotationY = angle
-            rotationX = -12f
-            rotationZ = -8f
-            translationY = -5.dp.toPx() + sin(phase * 2f * PI).toFloat() * 5.dp.toPx()
-            cameraDistance = 18.dp.toPx()
-        }) {
-            Box(Modifier.fillMaxSize().offset(4.dp, 4.dp).background(lerp(cover, Color.Black, 0.34f), shape))
-            Box(Modifier.fillMaxSize().offset(3.dp, 2.dp).background(paper.color, shape))
-            Surface(Modifier.fillMaxSize(), shape = shape, color = cover) {
-                Box(Modifier.background(Brush.horizontalGradient(listOf(
-                    lerp(cover, Color.Black, 0.36f), cover, lerp(cover, Color.White, 0.2f))))) {
-                    Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(8.dp)
-                        .background(Color.Black.copy(alpha = 0.15f)))
-                    if (phase < 0.25f || phase > 0.75f) {
-                        Icon(painterResource(paper.icon), contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.94f),
-                            modifier = Modifier.align(Alignment.Center).size(30.dp))
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 internal fun CoverPicker(color: Int, paper: PaperType, onColor: (Int) -> Unit) {
@@ -101,36 +57,55 @@ internal fun CoverPicker(color: Int, paper: PaperType, onColor: (Int) -> Unit) {
 @Composable
 internal fun NotebookGallery(note: Note, onOpen: (Int) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val pager = rememberPagerState { note.pages.size }
+    val count = note.pages.size.coerceAtLeast(1)
+    val center = if (count > 1) Int.MAX_VALUE / 2 / count * count else 0
+    val pager = rememberPagerState(initialPage = center) { if (count > 1) Int.MAX_VALUE else 1 }
+    val selected = pager.currentPage % count
     LaunchedEffect(pager, note.pages.size) {
         if (note.pages.size > 1) while (true) {
             delay(2400)
-            if (!pager.isScrollInProgress) pager.animateScrollToPage((pager.currentPage + 1) % pager.pageCount)
+            if (!pager.isScrollInProgress) {
+                val next = if (pager.currentPage == Int.MAX_VALUE - 1) center else pager.currentPage + 1
+                pager.animateScrollToPage(next, animationSpec = tween(650, easing = FastOutSlowInEasing))
+            }
         }
     }
     AlertDialog(onDismissRequest = onDismiss, title = { Text(note.displayTitle) },
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 FloatingNotebook(note.coverColor, note.paperFor(0).type)
-                HorizontalPager(pager, modifier = Modifier.fillMaxWidth().height(160.dp),
-                    pageSpacing = 12.dp, contentPadding = PaddingValues(horizontal = 25.dp)) { index ->
-                    val bitmap by produceState<ImageBitmap?>(null, note, index) {
-                        value = withContext(Dispatchers.IO) {
-                            runCatching { renderNotePage(context, note, index, InkBrush(), previewPixels = 420).asImageBitmap() }
-                                .getOrNull()
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val cardWidth = (maxWidth * 0.49f).coerceIn(1.dp, 126.dp)
+                    HorizontalPager(pager, modifier = Modifier.fillMaxWidth().height(174.dp),
+                        pageSize = PageSize.Fixed(cardWidth), pageSpacing = 9.dp,
+                        contentPadding = PaddingValues(horizontal = (maxWidth - cardWidth) / 2),
+                        userScrollEnabled = count > 1) { slot ->
+                        val index = slot % count
+                        val bitmap by produceState<ImageBitmap?>(null, note, index) {
+                            value = withContext(Dispatchers.IO) {
+                                runCatching { renderNotePage(context, note, index, InkBrush(), previewPixels = 420).asImageBitmap() }
+                                    .getOrNull()
+                            }
+                        }
+                        Surface(Modifier.fillMaxSize().graphicsLayer {
+                            val distance = (slot - pager.currentPage - pager.currentPageOffsetFraction).coerceIn(-2f, 2f)
+                            rotationY = -distance * 17f
+                            scaleX = 1f - abs(distance) * 0.08f
+                            scaleY = scaleX
+                            alpha = 1f - abs(distance) * 0.16f
+                            cameraDistance = 18.dp.toPx()
+                        }, shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                            bitmap?.let { Image(it, "Prévia da página ${index + 1}", Modifier.padding(5.dp)) }
                         }
                     }
-                    Surface(Modifier.fillMaxSize(), shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                        bitmap?.let { Image(it, "Prévia da página ${index + 1}", Modifier.padding(5.dp)) }
-                    }
                 }
-                Text("Página ${pager.currentPage + 1} de ${pager.pageCount}",
+                Text("Página ${selected + 1} de $count",
                     Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge)
             }
         },
         confirmButton = {
-            TextButton(onClick = { onOpen(pager.currentPage) }) {
+            TextButton(onClick = { onOpen(selected) }) {
                 Icon(painterResource(R.drawable.ic_paper_lined), null)
                 Spacer(Modifier.width(6.dp))
                 Text("Abrir página")
