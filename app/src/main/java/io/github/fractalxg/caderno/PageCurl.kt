@@ -55,7 +55,8 @@ internal fun editorPageCount(savedPages: Int, perSpread: Int): Int {
 }
 
 internal data class ScriptedCurl(
-    val from: Int, val to: Int, val pages: Map<Int, Bitmap>, val progress: State<Float>
+    val from: Int, val to: Int, val pages: Map<Int, Bitmap>, val progress: State<Float>,
+    val route: List<Int> = listOf(from, to)
 )
 
 internal suspend fun renderCurlPages(
@@ -138,9 +139,12 @@ internal fun PageCurlOverlay(
         val to: Int
         val progress: Float
         if (scripted != null) {
-            from = scripted.from
-            to = scripted.to
-            progress = scripted.progress.value
+            val segments = scripted.route.lastIndex
+            val position = scripted.progress.value * segments
+            val step = position.toInt().coerceIn(0, segments - 1)
+            from = scripted.route[step]
+            to = scripted.route[step + 1]
+            progress = position - step
         } else {
             from = pager.settledPage
             val displacement = pager.currentPage - from + pager.currentPageOffsetFraction
@@ -181,6 +185,10 @@ internal data class FoldAxis(val middle: Offset, val normal: Offset) {
     }
 }
 
+private val paperFibers = kotlin.random.Random(84).let { random ->
+    List(460) { Offset(random.nextFloat(), random.nextFloat()) }
+}
+
 private class PageFold {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -188,6 +196,10 @@ private class PageFold {
     private val crop = android.graphics.Path()
     private val outlines = android.graphics.Path()
     private val flapOutline = android.graphics.Path()
+    private val flapMask = android.graphics.Path()
+    private val edgeMask = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN)
+    }
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = PaperBorderColor.toArgb()
         style = Paint.Style.STROKE
@@ -276,10 +288,8 @@ private class PageFold {
             shade.shader = null
             canvas.restoreToCount(shadowLayer)
 
-            val flap = canvas.save()
             val reflected = loose.map { project(axis.reflect(it)) }
             makePath(reflected)
-            canvas.clipPath(crop)
             val verso = if (spread) revealed else moving
             val sideStart = if (spread && direction < 0) verso.width / 2f else 0f
             val sideEnd = if (spread && direction > 0) verso.width / 2f else verso.width.toFloat()
@@ -292,7 +302,6 @@ private class PageFold {
                 setCorners(destination, reflectedSheet[0], reflectedSheet[1], reflectedSheet[2], reflectedSheet[3])
             }
             if (!reverse.setPolyToPoly(source, 0, destination, 0, 4)) {
-                canvas.restoreToCount(flap)
                 return
             }
             flapOutline.rewind()
@@ -300,7 +309,8 @@ private class PageFold {
                 radius * (sideEnd - sideStart) / sheetWidth, radius * verso.height / height,
                 android.graphics.Path.Direction.CW)
             flapOutline.transform(reverse)
-            canvas.clipPath(flapOutline)
+            if (!flapMask.op(crop, flapOutline, android.graphics.Path.Op.INTERSECT)) return
+            val flap = canvas.saveLayer(face, null)
             canvas.drawColor(0xFFF4F0E7.toInt())
             canvas.drawBitmap(verso, reverse, paint)
             canvas.drawPath(flapOutline, rim)
@@ -312,7 +322,20 @@ private class PageFold {
                     tone(30, 0xFFFFFF), tone(14, 0x281B11), tone(54, 0x281B11)),
                 floatArrayOf(0f, 0.13f, 0.25f, 0.37f, 0.71f, 1f), Shader.TileMode.CLAMP)
             canvas.drawRect(face, shade)
+            shade.shader = LinearGradient(0f, 0f, width, height,
+                intArrayOf(0x226A4922, 0x05B69862, 0x226A4922), null, Shader.TileMode.CLAMP)
+            canvas.drawRect(face, shade)
             shade.shader = null
+            shade.color = 0x22724D27
+            for (fiber in paperFibers) {
+                val x = fiber.x * width
+                val y = fiber.y * height
+                canvas.drawLine(x, y, x + borderWidth * 1.4f, y + borderWidth * 0.35f, shade)
+            }
+            shade.color = android.graphics.Color.BLACK
+            val mask = canvas.saveLayer(face, edgeMask)
+            canvas.drawPath(flapMask, paint)
+            canvas.restoreToCount(mask)
             canvas.restoreToCount(flap)
         } finally {
             canvas.restoreToCount(frame)

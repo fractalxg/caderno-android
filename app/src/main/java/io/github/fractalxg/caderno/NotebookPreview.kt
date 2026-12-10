@@ -2,6 +2,9 @@ package io.github.fractalxg.caderno
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,14 +38,20 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun CoverPicker(color: Int, paper: PaperType, onColor: (Int) -> Unit) {
-    val choices = AppPalette.entries.map { it.title to it.accent.toArgb() }
+    val choices = AppPalette.entries.zip(listOf(
+        0xFF593782, 0xFF15264F, 0xFF32634F, 0xFF4B5059, 0xFFA7412D,
+        0xFF156C91, 0xFF79842C, 0xFFB43876, 0xFF167978, 0xFFC58132,
+        0xFF6A84DA, 0xFFAA79DA, 0xFFFF623D, 0xFFF0EEE4, 0xFFD7B565,
+        0xFFA7D860, 0xFFF496C4, 0xFF7CC4F7, 0xFF823C39, 0xFF86E3CF
+    )).map { (palette, swatch) -> palette.title to swatch.toInt() }
     var choosing by remember { mutableStateOf(false) }
     Text("Capa dura", style = MaterialTheme.typography.titleMedium)
     FloatingNotebook(color, paper)
     OutlinedButton(onClick = { choosing = !choosing }, modifier = Modifier.fillMaxWidth()) {
         Icon(painterResource(R.drawable.ic_palette), null)
         Spacer(Modifier.width(8.dp))
-        Text("Trocar cor da capa")
+        val selectedTitle = choices.firstOrNull { it.second == color }?.first
+        Text(if (selectedTitle == null) "Trocar cor da capa" else "Capa · $selectedTitle")
     }
     if (choosing) Column(Modifier.fillMaxWidth()) {
         choices.chunked(5).forEach { row ->
@@ -50,13 +59,26 @@ internal fun CoverPicker(color: Int, paper: PaperType, onColor: (Int) -> Unit) {
                 row.forEach { (title, choice) ->
                     val swatch = Color(choice)
                     IconToggleButton(checked = color == choice, onCheckedChange = { onColor(choice) },
-                        modifier = Modifier.size(44.dp)) {
-                        Box(Modifier.size(30.dp).background(swatch, CircleShape)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape), contentAlignment = Alignment.Center) {
-                            Icon(painterResource(R.drawable.ic_caderno), contentDescription = title,
-                                tint = if (color != choice) Color.Transparent
-                                    else if (swatch.luminance() > 0.45f) Color.Black else Color.White,
-                                modifier = Modifier.size(16.dp))
+                        modifier = Modifier.size(44.dp).semantics { contentDescription = title }) {
+                        val selected = color == choice
+                        val ring = MaterialTheme.colorScheme.primary
+                        Box(Modifier.size(37.dp)
+                            .border(if (selected) 2.dp else 1.dp,
+                                if (selected) ring else MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                            .padding(4.dp).background(swatch, CircleShape), contentAlignment = Alignment.Center) {
+                            Canvas(Modifier.size(17.dp)) {
+                                if (selected) {
+                                    val check = Path().apply {
+                                        moveTo(size.width * 0.18f, size.height * 0.52f)
+                                        lineTo(size.width * 0.41f, size.height * 0.73f)
+                                        lineTo(size.width * 0.84f, size.height * 0.25f)
+                                    }
+                                    drawPath(check, if (swatch.luminance() > 0.45f) Color.Black else Color.White,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(),
+                                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                            join = androidx.compose.ui.graphics.StrokeJoin.Round))
+                                }
+                            }
                         }
                     }
                 }
@@ -117,8 +139,23 @@ internal fun NotebookGallery(note: Note, onOpen: (Int) -> Unit, onDismiss: () ->
                                 }
                                 Canvas(Modifier.matchParentSize()) {
                                     drawRect(Brush.horizontalGradient(listOf(
-                                        Color.Black.copy(alpha = 0.10f), Color.Transparent,
-                                        Color.Transparent, Color.Black.copy(alpha = 0.05f))))
+                                        Color(0x277B5129), Color(0x07B38B52),
+                                        Color.Transparent, Color(0x1D896033))))
+                                    val corner = (size.width * 0.13f).coerceAtMost(15.dp.toPx())
+                                    val onRight = index % 2 == 0
+                                    val edge = if (onRight) size.width else 0f
+                                    val inset = edge + if (onRight) -corner else corner
+                                    val tip = Offset(edge, size.height - corner)
+                                    val end = Offset(inset, size.height)
+                                    val ear = Path().apply {
+                                        moveTo(tip.x, tip.y)
+                                        quadraticTo(edge + (inset - edge) * 0.44f, size.height - corner * 0.3f,
+                                            end.x, end.y)
+                                        lineTo(edge, size.height)
+                                        close()
+                                    }
+                                    drawPath(ear, Brush.linearGradient(
+                                        listOf(Color(0xFFA99572), Color(0xFFF9EED7)), tip, end))
                                     fibers.forEachIndexed { grain, point ->
                                         drawCircle(
                                             if (grain % 2 == 0) Color(0x0C7D6344) else Color(0x19FFFFFF),

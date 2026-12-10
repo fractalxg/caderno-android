@@ -3,7 +3,10 @@ package io.github.fractalxg.caderno
 import android.graphics.RectF
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -135,7 +138,7 @@ internal fun HighlightsDialog(note: Note, onSelect: (HighlightExcerpt) -> Unit, 
             when {
                 excerpts == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 groups.isEmpty() -> Text("Nenhum grifo sobre texto, desenho ou imagem.")
-                else -> LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 470.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     for ((day, entries) in groups) {
                         val open = day in expanded
                         val label = when (day) {
@@ -147,7 +150,7 @@ internal fun HighlightsDialog(note: Note, onSelect: (HighlightExcerpt) -> Unit, 
                             OutlinedButton(onClick = { expanded = if (open) expanded - day else expanded + day },
                                 modifier = Modifier.fillMaxWidth()) {
                                 Text(label, Modifier.weight(1f))
-                                Text(if (open) "▴" else "▾")
+                                Text("${entries.size} · ${if (open) "▴" else "▾"}")
                             }
                         }
                         if (open) items(entries, key = { "${it.page}:${it.index}" }) { excerpt ->
@@ -174,15 +177,22 @@ private fun HighlightPreview(note: Note, excerpt: HighlightExcerpt, time: String
             }.getOrNull()
         }
     }
-    Surface(Modifier.fillMaxWidth().clickable(onClick = onSelect), shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val title = "Página ${excerpt.page + 1}"
-            Text(if (time == null) title else "$title · $time", style = MaterialTheme.typography.labelLarge)
+    OutlinedCard(onClick = onSelect, modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(painterResource(R.drawable.ic_paper_lined), null, Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.primary)
+                Text("Página ${excerpt.page + 1}", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                time?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
+                Text("›", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleLarge)
+            }
             preview?.let {
                 Image(it, contentDescription = "Prévia do trecho grifado",
                     modifier = Modifier.fillMaxWidth()
-                        .aspectRatio((it.width.toFloat() / it.height).coerceIn(1f, 16f)),
+                        .heightIn(max = 190.dp)
+                        .aspectRatio((it.width.toFloat() / it.height).coerceIn(1f, 16f))
+                        .clip(RoundedCornerShape(4.dp)),
                     filterQuality = FilterQuality.High)
             }
         }

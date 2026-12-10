@@ -298,13 +298,15 @@ internal fun Paper(
                 style = Stroke(1.dp.toPx()))
         }
         if (focusedHighlight != null && glow.value > 0f) {
-            val area = focusedHighlight.bounds(size.width, size.height, density)
-            for (ring in 3 downTo 1) {
-                drawRoundRect(Color(0xFFFFAD00).copy(alpha = glow.value * if (ring == 1) 0.85f else 0.16f),
-                    topLeft = Offset(area.left, area.top),
-                    size = androidx.compose.ui.geometry.Size(area.width(), area.height()),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
-                    style = Stroke((ring * 2).dp.toPx()))
+            drawIntoCanvas { canvas ->
+                val native = canvas.nativeCanvas
+                val layer = native.saveLayer(0f, 0f, size.width, size.height, null)
+                for (stroke in focusedHighlight.strokes) {
+                    val color = androidx.compose.ui.graphics.lerp(Color(stroke.color), Color.White, 0.42f).toArgb()
+                    brush.draw(native, stroke.points, size.width, density, stroke.weight, BrushKind.HIGHLIGHTER,
+                        color, intensity = 0.57f * glow.value)
+                }
+                native.restoreToCount(layer)
             }
         }
     }

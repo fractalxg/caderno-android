@@ -1,6 +1,7 @@
 package io.github.fractalxg.caderno
 
-import androidx.compose.animation.core.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,7 +37,9 @@ private fun solid(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Flo
 
 private val bookMesh =
     solid(-43f,-57f,-12f,43f,57f,-9f,Material.COVER) +
-    solid(-43f,-53f,-9f,39f,53f,9f,Material.PAPER) +
+    solid(-43f,-53f,-9f,39f,53f,9f,Material.PAPER).filter { face ->
+        face.points.any { it.z != face.points.first().z }
+    } +
     solid(-43f,-57f,9f,43f,57f,12f,Material.COVER) +
     solid(-48f,-57f,-12f,-43f,57f,12f,Material.SPINE)
 
@@ -45,11 +48,31 @@ private val weave = Random(238).let { random -> List(460) { Offset(random.nextFl
 @Composable
 internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier = Modifier) {
     val cover = Color(color)
-    val animation = rememberInfiniteTransition(label = "Caderno")
-    val phase by animation.animateFloat(0f, 1f, infiniteRepeatable(tween(7000, easing = LinearEasing)),
-        label = "Rotação e flutuação")
-    Canvas(modifier.fillMaxWidth().height(162.dp)) {
-        val angle = (phase * 2 * PI + 0.50).toFloat()
+    val fullTurn = (2 * PI).toFloat()
+    var angle by remember { mutableFloatStateOf(0.5f) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        var previous = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                if (!dragging) {
+                    val seconds = ((now - previous) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    angle = (angle + seconds * fullTurn / 7f) % fullTurn
+                }
+                previous = now
+            }
+        }
+    }
+    Canvas(modifier.fillMaxWidth().height(162.dp).pointerInput(Unit) {
+        detectHorizontalDragGestures(
+            onDragStart = { dragging = true },
+            onDragEnd = { dragging = false },
+            onDragCancel = { dragging = false }
+        ) { change, distance ->
+            change.consume()
+            angle = (angle + distance / 130.dp.toPx() * PI.toFloat()) % fullTurn
+        }
+    }) {
         val cy = cos(angle)
         val sy = sin(angle)
         val lift = sin(angle) * 1.6.dp.toPx()

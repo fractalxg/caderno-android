@@ -517,7 +517,7 @@ private fun NoteEditor(
     val bringPaperIntoView = remember { BringIntoViewRequester() }
     val screenDensity = LocalDensity.current.density
     val perSpread = if (landscape) 2 else 1
-    var selectedPage by rememberSaveable { mutableIntStateOf(initialPage) }
+    var selectedPage by rememberSaveable { mutableIntStateOf(0) }
     val pageCount = editorPageCount(note.pages.size, perSpread)
     val turnScope = key(perSpread) { rememberCoroutineScope() }
     val pager = key(perSpread) {
@@ -533,12 +533,61 @@ private fun NoteEditor(
     var navigating by remember(perSpread) { mutableStateOf(false) }
     var navigationOpen by rememberSaveable { mutableStateOf(false) }
 
-    fun goToPage(page: Int) {
+    fun goToPage(page: Int, excerpt: HighlightExcerpt? = null) {
         if (navigating || pager.isScrollInProgress) return
         val target = page.coerceIn(0, pageCount - 1)
+        val start = pager.settledPage
+        val end = target / perSpread
+        val duration = 1200
+        navigating = true
+        focusedHighlight = null
         turnScope.launch {
-            pager.scrollToPage(target / perSpread)
-            selectedPage = target
+            var rifflePlaying = false
+            try {
+                if (start != end && pageCurlEnabled && paperSize.width > 0 && paperSize.height > 0) {
+                    val distance = kotlin.math.abs(end - start)
+                    // Sample long jumps so the animation has a bounded number of full-size page textures.
+                    val steps = distance.coerceAtMost(6)
+                    val route = (0..steps).map { step ->
+                        (start + (end.toLong() - start) * step / steps).toInt()
+                    }
+                    val pages = renderCurlPages(context, note, route, paperSize, screenDensity, perSpread)
+                    if (route.all(pages::containsKey)) {
+                        val progress = Animatable(0f)
+                        scriptedCurl = ScriptedCurl(start, end, pages, progress.asState(), route)
+                        withFrameNanos { }
+                        pageSound?.riffle(duration)
+                        rifflePlaying = true
+                        progress.animateTo(1f, tween(durationMillis = duration, easing = LinearEasing))
+                        pageSound?.stop()
+                        rifflePlaying = false
+                    }
+                }
+                pager.scrollToPage(end)
+                selectedPage = target
+                withFrameNanos { }
+                scriptedCurl = null
+                if (excerpt != null && paperSize.width > 0 && paperSize.height > 0) {
+                    val width = paperSize.width.toFloat() / perSpread
+                    val offset = (target % perSpread) * width
+                    val b = excerpt.bounds(width, paperSize.height.toFloat(), screenDensity)
+                    bringPaperIntoView.bringIntoView(Rect(b.left + offset, b.top, b.right + offset, b.bottom))
+                    focusedHighlight = excerpt
+                }
+            } finally {
+                if (rifflePlaying) pageSound?.stop()
+                scriptedCurl = null
+                navigating = false
+            }
+        }
+    }
+
+    var openedGalleryPage by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(initialPage, perSpread) {
+        if (initialPage > 0 && !openedGalleryPage) {
+            snapshotFlow { paperSize }.first { it.width > 0 && it.height > 0 }
+            openedGalleryPage = true
+            goToPage(initialPage)
         }
     }
 
@@ -815,19 +864,7 @@ private fun NoteEditor(
     if (highlightsOpen) {
         HighlightsDialog(note, onSelect = { excerpt ->
             highlightsOpen = false
-            focusedHighlight = null
-            scope.launch {
-                pager.scrollToPage(excerpt.page / perSpread)
-                selectedPage = excerpt.page
-                withFrameNanos { }
-                if (paperSize.width > 0 && paperSize.height > 0) {
-                    val width = paperSize.width.toFloat() / perSpread
-                    val offset = (excerpt.page % perSpread) * width
-                    val b = excerpt.bounds(width, paperSize.height.toFloat(), screenDensity)
-                    bringPaperIntoView.bringIntoView(Rect(b.left + offset, b.top, b.right + offset, b.bottom))
-                }
-                focusedHighlight = excerpt
-            }
+            goToPage(excerpt.page, excerpt)
         }, onDismiss = { highlightsOpen = false })
     }
     SourceActions(note.id, sourcesOpen, onDismiss = { sourcesOpen = false }) { imported ->
