@@ -26,6 +26,7 @@ import kotlin.math.roundToInt
 internal enum class PaperType(val title: String, val description: String, val icon: Int, val color: Color) {
     BLANK("Sulfite", "Folha branca sem guias", R.drawable.ic_paper_blank, Color(0xFFFFFFFF)),
     LINED("Com linhas", "Pauta para anotações", R.drawable.ic_paper_lined, Color(0xFFFAF8EF)),
+    GRID("Quadriculado", "Grade para desenhos e medidas", R.drawable.ic_paper_grid, Color(0xFFFAF8EF)),
     DOTTED("Pontilhado", "Guias para diagramas e listas", R.drawable.ic_paper_dotted, Color(0xFFFAF8EF))
 }
 
@@ -33,7 +34,7 @@ internal val paperSpacingRange = 0.6f..1.6f
 
 internal data class PaperSpacing(val lines: Float = 1f, val dots: Float = 1f) {
     fun forType(type: PaperType): Float = when (type) {
-        PaperType.LINED -> lines
+        PaperType.LINED, PaperType.GRID -> lines
         PaperType.DOTTED -> dots
         PaperType.BLANK -> 1f
     }
@@ -43,7 +44,8 @@ internal data class PaperSpacing(val lines: Float = 1f, val dots: Float = 1f) {
 internal fun PaperDialog(
     selected: PaperType?, spacing: PaperSpacing = PaperSpacing(),
     onApply: (PaperType, PaperSpacing) -> Unit, onDismiss: () -> Unit,
-    onAddSource: ((PaperType, PaperSpacing) -> Unit)? = null, pageNumber: Int? = null
+    onAddSource: ((PaperType, PaperSpacing) -> Unit)? = null, pageNumber: Int? = null,
+    coverPreview: (@Composable (PaperType) -> Unit)? = null
 ) {
     var type by rememberSaveable { mutableStateOf(selected ?: PaperType.LINED) }
     var lines by rememberSaveable { mutableFloatStateOf(spacing.lines) }
@@ -81,12 +83,12 @@ internal fun PaperDialog(
                     }
                 }
                 if (type != PaperType.BLANK) {
-                    val spacingLabel = if (type == PaperType.LINED) "Distância entre linhas" else "Distância entre pontos"
+                    val spacingLabel = if (type == PaperType.DOTTED) "Distância entre pontos" else "Distância entre linhas"
                     Text("$spacingLabel · ${(drafted.forType(type) * 100).roundToInt()}%",
                         style = MaterialTheme.typography.labelLarge)
                     Slider(
                         value = drafted.forType(type),
-                        onValueChange = { if (type == PaperType.LINED) lines = it else dots = it },
+                        onValueChange = { if (type == PaperType.DOTTED) dots = it else lines = it },
                         valueRange = paperSpacingRange, steps = 9,
                         modifier = Modifier.fillMaxWidth().semantics { contentDescription = spacingLabel }
                     )
@@ -107,6 +109,7 @@ internal fun PaperDialog(
                     }
                     Text("Imagens, documentos e páginas web", style = MaterialTheme.typography.bodySmall)
                 }
+                coverPreview?.invoke(type)
             }
         },
         confirmButton = {

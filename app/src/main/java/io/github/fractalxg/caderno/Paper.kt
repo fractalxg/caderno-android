@@ -506,7 +506,7 @@ internal fun Modifier.paperGuides(
 }
 
 internal fun paperGuidePaint(type: PaperType) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = if (type == PaperType.LINED) 0xFFE8E3D7.toInt() else 0xFFBDB5A4.toInt()
+    color = if (type != PaperType.DOTTED) 0xFFE8E3D7.toInt() else 0xFFBDB5A4.toInt()
 }
 
 internal fun paperGuidePath(
@@ -520,6 +520,17 @@ internal fun paperGuidePath(
         for (row in 1..(height / spacing).toInt()) {
             val y = row * spacing
             path.addRect(margin, y, width - margin, y + density, Path.Direction.CW)
+        }
+    } else if (type == PaperType.GRID) {
+        val spacing = referenceWidth / 21f * factor
+        val line = 0.8f * density
+        for (row in 1..(height / spacing).toInt()) {
+            val y = row * spacing
+            path.addRect(0f, y, width, y + line, Path.Direction.CW)
+        }
+        for (column in 1..(width / spacing).toInt()) {
+            val x = column * spacing
+            path.addRect(x, 0f, x + line, height, Path.Direction.CW)
         }
     } else {
         val spacing = referenceWidth / 21f * factor

@@ -41,6 +41,7 @@ import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -54,6 +55,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.platform.LocalContext
@@ -161,6 +165,10 @@ private fun Notebook(
     val notes = remember(store) { mutableStateListOf<Note>().apply { addAll(store.load()) } }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var creating by rememberSaveable { mutableStateOf(false) }
+    var galleryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var initialPage by rememberSaveable { mutableIntStateOf(0) }
+    val themeCover = MaterialTheme.colorScheme.primary.toArgb()
+    var coverDraft by rememberSaveable { mutableIntStateOf(themeCover) }
     var importOnOpen by rememberSaveable { mutableStateOf(false) }
     var trashOpen by rememberSaveable { mutableStateOf(false) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -211,8 +219,8 @@ private fun Notebook(
         if (note == null) {
             val active = notes.filter { it.trashedAt == 0L }
                 .sortedWith(compareByDescending<Note> { it.bookmarked }.thenByDescending { it.updated })
-            Library(active, content, updates = updates, hasTrash = notes.any { it.trashedAt != 0L },
-                onOpen = { selected = it.id },
+            Library(active, content, updates = updates, hasTrash = notes.any { it.trashedAt != 0L || it.deletedPages.isNotEmpty() },
+                onOpen = { initialPage = 0; selected = it.id }, onPreview = { galleryId = it.id },
                 onBookmark = { target ->
                     val pinned = target.copy(bookmarked = !target.bookmarked)
                     notes[notes.indexOf(target)] = pinned
@@ -236,13 +244,14 @@ private fun Notebook(
                         messages.showSnackbar(message)
                     }
                 }) {
+                coverDraft = themeCover
                 creating = true
             }
         } else {
             key(note.id) {
                 val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
                 val editor = if (landscape) Modifier.fillMaxWidth() else Modifier.widthIn(max = 840.dp).fillMaxWidth()
-                NoteEditor(note, editor, landscape = landscape, update = { change ->
+                NoteEditor(note, editor, landscape = landscape, initialPage = initialPage, update = { change ->
                     notes.find { it.id == note.id }?.let { current ->
                         val changed = change(current)
                         if (changed !== current) save(changed)
@@ -339,15 +348,32 @@ private fun Notebook(
         )
     }
     if (trashOpen) {
-        val trashed = notes.filter { it.trashedAt != 0L }.sortedByDescending(Note::trashedAt)
-        TrashDialog(trashed, onRestore = { save(it.copy(trashedAt = 0L)) }, onEmpty = {
-            trashed.forEach { store.delete(it.id) }
-            notes.removeAll { it.trashedAt != 0L }
+        val entries = notes.flatMap { note ->
+            if (note.trashedAt != 0L) listOf(TrashItem(note)) else note.deletedPages.map { TrashItem(note, it) }
+        }.sortedByDescending(TrashItem::deletedAt)
+        TrashDialog(entries, onRestore = { item ->
+            val original = notes.find { it.id == item.note.id }
+            if (original != null) save(item.page?.let { original.restorePage(it.id) } ?: original.copy(trashedAt = 0L))
+        }, onEmpty = {
+            notes.toList().forEach { note ->
+                if (note.trashedAt != 0L) {
+                    store.delete(note.id)
+                    notes.remove(note)
+                } else if (note.deletedPages.isNotEmpty()) save(note.copy(deletedPages = emptyList()))
+            }
         }, onDismiss = { trashOpen = false })
+    }
+    notes.find { it.id == galleryId && it.trashedAt == 0L }?.let { source ->
+        NotebookGallery(source, onOpen = { page ->
+            galleryId = null
+            initialPage = page
+            selected = source.id
+        }, onDismiss = { galleryId = null })
     }
     if (creating) {
         fun create(type: PaperType, spacing: PaperSpacing, addSource: Boolean) {
-            val fresh = Note(paperType = type, paperSpacing = spacing)
+            val fresh = Note(paperType = type, paperSpacing = spacing, coverColor = coverDraft)
+            initialPage = 0
             save(fresh)
             importOnOpen = addSource
             selected = fresh.id
@@ -355,13 +381,14 @@ private fun Notebook(
         }
         PaperDialog(selected = null, onApply = { type, spacing -> create(type, spacing, false) },
             onDismiss = { creating = false },
-            onAddSource = { type, spacing -> create(type, spacing, true) })
+            onAddSource = { type, spacing -> create(type, spacing, true) },
+            coverPreview = { paper -> CoverPicker(coverDraft, paper) { coverDraft = it } })
     }
 }
 
 @Composable
 private fun Library(
-    notes: List<Note>, modifier: Modifier, updates: UpdateControls, hasTrash: Boolean, onOpen: (Note) -> Unit, onAppearance: () -> Unit,
+    notes: List<Note>, modifier: Modifier, updates: UpdateControls, hasTrash: Boolean, onOpen: (Note) -> Unit, onPreview: (Note) -> Unit, onAppearance: () -> Unit,
     busy: Boolean, onExport: (Note) -> Unit, onDelete: (Note) -> Unit, onCopy: (Note) -> Unit,
     onRename: (Note) -> Unit, onBookmark: (Note) -> Unit, onTrash: () -> Unit, onNew: () -> Unit
 ) {
@@ -408,10 +435,10 @@ private fun Library(
                                 fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(label, style = MaterialTheme.typography.bodySmall)
                         }
-                        Column(Modifier.widthIn(min = 56.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        Column(Modifier.widthIn(min = 56.dp).clickable(enabled = !busy) { onPreview(note) }.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             val paper = note.paperFor(0).type
-                            Icon(painterResource(paper.icon), contentDescription = paper.title,
+                            Icon(painterResource(paper.icon), contentDescription = "Prévia do caderno",
                                 tint = MaterialTheme.colorScheme.primary)
                             val filled = note.filledPageCount
                             Text(if (filled == 1) "1 página" else "$filled páginas",
@@ -464,7 +491,7 @@ private fun Library(
 
 @Composable
 private fun NoteEditor(
-    note: Note, modifier: Modifier, landscape: Boolean, update: ((Note) -> Note) -> Unit, onAppearance: () -> Unit,
+    note: Note, modifier: Modifier, landscape: Boolean, initialPage: Int, update: ((Note) -> Note) -> Unit, onAppearance: () -> Unit,
     colors: List<Int>, onColor: (BrushKind, Int) -> Unit, pageSound: PageTurnSound?, eraserSound: EraserMotionSound?,
     markerIntensity: Float, onIntensityChange: (Float) -> Unit, pageCurlEnabled: Boolean,
     openSourcesInitially: Boolean, onInitialSourceHandled: () -> Unit, back: () -> Unit, delete: () -> Unit
@@ -490,7 +517,7 @@ private fun NoteEditor(
     val bringPaperIntoView = remember { BringIntoViewRequester() }
     val screenDensity = LocalDensity.current.density
     val perSpread = if (landscape) 2 else 1
-    var selectedPage by rememberSaveable { mutableIntStateOf(0) }
+    var selectedPage by rememberSaveable { mutableIntStateOf(initialPage) }
     val pageCount = editorPageCount(note.pages.size, perSpread)
     val turnScope = key(perSpread) { rememberCoroutineScope() }
     val pager = key(perSpread) {
@@ -667,7 +694,9 @@ private fun NoteEditor(
             ActiveTool(kind, eraseMode, inkColor, note.sources[activePage]?.displayTitle) {
                 colorOpen = true
             }
-            val sheet = Modifier.fillMaxWidth().aspectRatio(pageAspect).clipToBounds()
+            val cover = Color(note.coverColor)
+            val sheet = Modifier.fillMaxWidth().aspectRatio(pageAspect).clip(RoundedCornerShape(20.dp))
+                .background(cover).padding(horizontal = 5.dp, vertical = 4.dp).clipToBounds()
                 .bringIntoViewRequester(bringPaperIntoView).onSizeChanged { paperSize = it }
                 .pageSoundOnTouch(pager, pageSound)
             Box(if (pageCurlEnabled) sheet.observeCurlTouch(touch) else sheet) {
@@ -692,7 +721,13 @@ private fun NoteEditor(
                     pageSpacing = 12.dp,
                     beyondViewportPageCount = 1
                 ) { spread ->
-                    Row(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxSize().graphicsLayer {
+                        if (pageCurlEnabled) {
+                            val displacement = pager.currentPage - spread + pager.currentPageOffsetFraction
+                            translationX = displacement * (size.width + 12.dp.toPx())
+                            alpha = if (spread == pager.settledPage) 1f else 0f
+                        }
+                    }) {
                         for (slot in 0 until perSpread) {
                             val index = spread * perSpread + slot
                             val pagePaper = note.paperFor(index)
@@ -732,12 +767,12 @@ private fun NoteEditor(
                         }
                     }
                 }
+                if (pageCurlEnabled) {
+                    PageCurlOverlay(note, pager, paperSize, screenDensity, touch, scriptedCurl, perSpread, Modifier.matchParentSize())
+                }
                 if (landscape) {
                     Box(Modifier.align(Alignment.Center).fillMaxHeight().width(14.dp).background(
                         Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.18f), Color.Transparent))))
-                }
-                if (pageCurlEnabled) {
-                    PageCurlOverlay(note, pager, paperSize, screenDensity, touch, scriptedCurl, perSpread, Modifier.matchParentSize())
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -809,7 +844,7 @@ private fun NoteEditor(
             val total = (note.pages.size - selection.size).coerceAtLeast(1)
             val target = (oldIndex - selection.count { it < oldIndex }).coerceIn(0, total - 1)
             beforeErasure.clear()
-            update { it.withoutPages(selection) }
+            update { it.trashPages(selection, System.currentTimeMillis()) }
             deletePagesOpen = false
             scope.launch {
                 snapshotFlow { pager.pageCount }.first { it == editorPageCount(total, perSpread) / perSpread }

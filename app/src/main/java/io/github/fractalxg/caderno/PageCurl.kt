@@ -132,7 +132,7 @@ internal fun PageCurlOverlay(
         }
     }
     val fold = remember { PageFold() }
-    val backdrop = MaterialTheme.colorScheme.background.toArgb()
+    val backdrop = note.coverColor
     Canvas(modifier) {
         val from: Int
         val to: Int
@@ -243,8 +243,16 @@ private class PageFold {
             val extent = loose.maxOfOrNull(axis::distance) ?: 0f
 
             drawBook(canvas, revealed)
+            if (spread) {
+                val stationary = canvas.save()
+                val middle = width / 2f
+                if (forward) canvas.clipRect(0f, 0f, middle, height)
+                else canvas.clipRect(middle, 0f, width, height)
+                drawBook(canvas, moving)
+                canvas.restoreToCount(stationary)
+            }
             val fixedLayer = canvas.save()
-            makePath(axis.clip(book, moving = false).map(::project))
+            makePath(axis.clip(if (spread) sheet else book, moving = false).map(::project))
             canvas.clipPath(crop)
             drawBook(canvas, moving)
             canvas.restoreToCount(fixedLayer)

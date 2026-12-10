@@ -18,6 +18,9 @@ internal data class PenStroke(
 
 internal data class PagePaper(val type: PaperType, val spacing: PaperSpacing)
 
+internal data class DeletedPage(val id: String, val index: Int, val deletedAt: Long,
+    val strokes: List<PenStroke>, val source: PageSource?, val paper: PagePaper)
+
 internal data class Note(
     val id: String = UUID.randomUUID().toString(),
     val title: String = "",
@@ -29,7 +32,9 @@ internal data class Note(
     val sources: Map<Int, PageSource> = emptyMap(),
     val pagePapers: Map<Int, PagePaper> = emptyMap(),
     val bookmarked: Boolean = false,
-    val trashedAt: Long = 0L
+    val trashedAt: Long = 0L,
+    val coverColor: Int = 0xFF564467.toInt(),
+    val deletedPages: List<DeletedPage> = emptyList()
 ) {
     val filledPageCount get() = pages.indices.count { pages[it].isNotEmpty() || it in sources }
     val displayTitle get() = title.ifBlank { "Sem título" }
@@ -76,6 +81,28 @@ internal data class Note(
         }
         return if (keptPages.size == pages.size) this
         else copy(pages = keptPages.ifEmpty { listOf(emptyList()) }, sources = keptSources, pagePapers = keptPapers)
+    }
+
+    fun trashPages(indices: Set<Int>, time: Long): Note {
+        val removed = indices.sorted().filter { it in pages.indices }.map { index ->
+            DeletedPage(UUID.randomUUID().toString(), index, time, pages[index], sources[index], paperFor(index))
+        }
+        return withoutPages(indices).copy(deletedPages = deletedPages + removed)
+    }
+
+    fun restorePage(id: String): Note {
+        val page = deletedPages.firstOrNull { it.id == id } ?: return this
+        val singlePlaceholder = pages.size == 1 && pages[0].isEmpty() && sources.isEmpty() && pagePapers.isEmpty()
+        val existing = if (singlePlaceholder) emptyList() else pages
+        val pendingBefore = deletedPages.count { it.deletedAt == page.deletedAt && it.index < page.index }
+        val index = (page.index - pendingBefore).coerceIn(0, existing.size)
+        val restored = existing.toMutableList().apply { add(index, page.strokes) }
+        val restoredSources = sources.mapKeys { (key, _) -> if (key >= index) key + 1 else key }.toMutableMap()
+        page.source?.let { restoredSources[index] = it }
+        val restoredPapers = pagePapers.mapKeys { (key, _) -> if (key >= index) key + 1 else key }.toMutableMap()
+        if (page.paper != PagePaper(paperType, paperSpacing)) restoredPapers[index] = page.paper
+        return copy(pages = restored, sources = restoredSources, pagePapers = restoredPapers,
+            deletedPages = deletedPages.filterNot { it.id == id })
     }
 
     fun withPage(index: Int, strokes: List<PenStroke>): Note {
@@ -153,15 +180,25 @@ internal class NoteStore(context: Context) {
                 papers[index] = PagePaper(type, PaperSpacing(paper.readSpacing("lines"), paper.readSpacing("dots")))
             }
         }
+        val trash = note.optJSONArray("deletedPages")
+        val deleted = if (trash == null) emptyList() else (0 until trash.length()).mapNotNull { index ->
+            val entry = trash.optJSONObject(index) ?: return@mapNotNull null
+            val key = entry.optString("id").takeIf(noteIdPattern::matches) ?: return@mapNotNull null
+            val type = PaperType.entries.find { it.name == entry.optString("type") } ?: paperType
+            DeletedPage(key, entry.optInt("index").coerceAtLeast(0), entry.optLong("deletedAt"),
+                readStrokes(entry.optJSONArray("strokes") ?: JSONArray()), entry.optJSONObject("source")?.let(::readSource),
+                PagePaper(type, PaperSpacing(entry.readSpacing("lines"), entry.readSpacing("dots"))))
+        }
         Note(id, note.getString("title"), note.getString("transcript"), normalizedPages, note.getLong("updated"),
-            paperType, spacing, sources, papers, note.optBoolean("bookmarked"), note.optLong("trashedAt"))
+            paperType, spacing, sources, papers, note.optBoolean("bookmarked"), note.optLong("trashedAt"),
+            note.optInt("coverColor", 0xFF564467.toInt()), deleted)
     }.onFailure { Log.e("Caderno", "Falha ao abrir a nota", it) }.getOrNull()
 
     fun save(note: Note) = enqueue(note.id, note)
 
     suspend fun duplicate(note: Note): Note = withContext(Dispatchers.IO) {
         val duplicate = note.copy(id = UUID.randomUUID().toString(),
-            title = "${note.displayTitle} (cópia)", updated = System.currentTimeMillis(), bookmarked = false)
+            title = "${note.displayTitle} (cópia)", updated = System.currentTimeMillis(), bookmarked = false, deletedPages = emptyList())
         val original = sourceDirectory(appContext, note.id)
         val target = sourceDirectory(appContext, duplicate.id)
         try {
@@ -207,7 +244,7 @@ internal class NoteStore(context: Context) {
                     } else {
                         if (noteIdPattern.matches(id)) {
                             val previous = preferences.getString(id, null)?.let(::storedSourceNames).orEmpty()
-                            val remaining = note.sources.values.mapTo(mutableSetOf(), PageSource::file)
+                            val remaining = (note.sources.values + note.deletedPages.mapNotNull { it.source }).mapTo(mutableSetOf(), PageSource::file)
                             val deleted = previous - remaining
                             if (deleted.isNotEmpty()) removed[id] = deleted
                         }
@@ -256,31 +293,52 @@ private fun readStrokes(strokes: JSONArray): List<PenStroke> = List(strokes.leng
         stroke.optLong("markedAt"))
 }
 
+private fun encodeStrokes(page: List<PenStroke>): JSONArray {
+    val strokes = JSONArray()
+    page.forEach { stroke ->
+        val points = JSONArray()
+        stroke.points.forEach {
+            points.put(JSONArray().put(it.x.toDouble()).put(it.y.toDouble())
+                .put(it.time).put(it.pressure.toDouble()))
+        }
+        strokes.put(JSONObject().put("weight", stroke.weight.toDouble()).put("points", points).put("kind", stroke.kind.name).put("color", stroke.color).put("opacity", stroke.opacity.toDouble())
+            .put("smoothing", stroke.smoothing.toDouble()).put("intensity", stroke.intensity.toDouble()).put("markedAt", stroke.markedAt))
+    }
+    return strokes
+}
+
+private fun readSource(source: JSONObject): PageSource? {
+    val file = source.optString("file").takeIf(sourceFileName::matches) ?: return null
+    return PageSource(file, source.optString("title", "Fonte importada"),
+        source.optDouble("aspect").toFloat().takeIf { it.isFinite() && it > 0f },
+        source.optBoolean("fixedPaper"),
+        source.optDouble("layoutScale", 1.0).toFloat().takeIf { it > 0f && it <= 1f } ?: 1f)
+}
+
+private fun encodeSource(source: PageSource) = JSONObject().put("file", source.file)
+    .put("title", source.title).put("aspect", source.aspect?.toDouble())
+    .put("fixedPaper", source.fixedPaper).put("layoutScale", source.layoutScale.toDouble())
+
 private fun encode(note: Note): String {
     val pages = JSONArray()
-    note.pages.forEach { page ->
-        val strokes = JSONArray()
-        page.forEach { stroke ->
-            val points = JSONArray()
-            stroke.points.forEach {
-                points.put(JSONArray().put(it.x.toDouble()).put(it.y.toDouble())
-                    .put(it.time).put(it.pressure.toDouble()))
-            }
-            strokes.put(JSONObject().put("weight", stroke.weight.toDouble()).put("points", points).put("kind", stroke.kind.name).put("color", stroke.color).put("opacity", stroke.opacity.toDouble())
-                .put("smoothing", stroke.smoothing.toDouble()).put("intensity", stroke.intensity.toDouble()).put("markedAt", stroke.markedAt))
-        }
-        pages.put(strokes)
-    }
+    note.pages.forEach { pages.put(encodeStrokes(it)) }
     val sources = JSONObject()
     note.sources.forEach { (index, source) ->
-        sources.put(index.toString(), JSONObject().put("file", source.file).put("title", source.title).put("aspect", source.aspect?.toDouble()).put("fixedPaper", source.fixedPaper).put("layoutScale", source.layoutScale.toDouble()))
+        sources.put(index.toString(), encodeSource(source))
     }
     val papers = JSONObject()
     note.pagePapers.forEach { (index, paper) ->
         papers.put(index.toString(), JSONObject().put("type", paper.type.name)
             .put("lines", paper.spacing.lines.toDouble()).put("dots", paper.spacing.dots.toDouble()))
     }
-    return JSONObject().put("uniformPaper", true).put("bookmarked", note.bookmarked).put("trashedAt", note.trashedAt)
+    val deleted = JSONArray()
+    note.deletedPages.forEach { page ->
+        deleted.put(JSONObject().put("id", page.id).put("index", page.index).put("deletedAt", page.deletedAt)
+            .put("type", page.paper.type.name).put("lines", page.paper.spacing.lines.toDouble())
+            .put("dots", page.paper.spacing.dots.toDouble()).put("strokes", encodeStrokes(page.strokes))
+            .put("source", page.source?.let(::encodeSource)))
+    }
+    return JSONObject().put("coverColor", note.coverColor).put("deletedPages", deleted).put("uniformPaper", true).put("bookmarked", note.bookmarked).put("trashedAt", note.trashedAt)
         .put("pagePapers", papers).put("sources", sources).put("title", note.title).put("transcript", note.transcript)
         .put("pages", pages).put("updated", note.updated).put("paperType", note.paperType.name)
         .put("lineSpacing", note.paperSpacing.lines.toDouble())
@@ -291,8 +349,15 @@ private fun JSONObject.readSpacing(key: String): Float =
 private val noteIdPattern = Regex("[0-9a-f-]{36}")
 private val sourceFileName = Regex("[0-9a-f-]{36}\\.jpg")
 private fun storedSourceNames(raw: String): Set<String> = runCatching {
-    val sources = JSONObject(raw).optJSONObject("sources") ?: return emptySet()
-    sources.keys().asSequence().mapNotNull { key ->
-        sources.optJSONObject(key)?.optString("file")?.takeIf(sourceFileName::matches)
-    }.toSet()
+    val note = JSONObject(raw)
+    buildSet {
+        note.optJSONObject("sources")?.let { sources ->
+            for (key in sources.keys()) sources.optJSONObject(key)?.let(::readSource)?.let { add(it.file) }
+        }
+        note.optJSONArray("deletedPages")?.let { pages ->
+            for (index in 0 until pages.length()) {
+                pages.optJSONObject(index)?.optJSONObject("source")?.let(::readSource)?.let { add(it.file) }
+            }
+        }
+    }
 }.getOrDefault(emptySet())
