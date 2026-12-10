@@ -35,12 +35,12 @@ private fun solid(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Flo
 }
 
 private val bookMesh =
-    solid(-43f,-57f,-12f,43f,57f,-8f,Material.COVER) +
-    solid(-39f,-53f,-8f,40f,53f,8f,Material.PAPER) +
-    solid(-43f,-57f,8f,43f,57f,12f,Material.COVER) +
-    solid(-46f,-57f,-12f,-39f,57f,12f,Material.SPINE)
+    solid(-43f,-57f,-12f,43f,57f,-9f,Material.COVER) +
+    solid(-43f,-53f,-9f,39f,53f,9f,Material.PAPER) +
+    solid(-43f,-57f,9f,43f,57f,12f,Material.COVER) +
+    solid(-48f,-57f,-12f,-43f,57f,12f,Material.SPINE)
 
-private val weave = Random(238).let { random -> List(120) { Offset(random.nextFloat(), random.nextFloat()) } }
+private val weave = Random(238).let { random -> List(460) { Offset(random.nextFloat(), random.nextFloat()) } }
 
 @Composable
 internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier = Modifier) {
@@ -52,9 +52,9 @@ internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier =
         val angle = (phase * 2 * PI + 0.50).toFloat()
         val cy = cos(angle)
         val sy = sin(angle)
-        val lift = sin(angle * 2f) * 4.dp.toPx()
+        val lift = sin(angle) * 1.6.dp.toPx()
         val scale = minOf(size.height / 150f, size.width / 164f)
-        val origin = Offset(center.x, size.height * 0.45f + lift)
+        val origin = Offset(center.x, size.height * 0.43f + lift)
         val shadowCenter = Offset(center.x + 10.dp.toPx(), size.height * 0.91f)
 
         drawOval(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.23f),
@@ -64,9 +64,9 @@ internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier =
         fun rotate(point: Point3): Point3 {
             val x = point.x * cy + point.z * sy
             val z = point.z * cy - point.x * sy
-            val y = point.y * 0.963f + z * 0.269f
-            val depth = z * 0.963f - point.y * 0.269f
-            return Point3(x * 0.993f + y * 0.118f, y * 0.993f - x * 0.118f, depth)
+            val y = point.y * 0.988f + z * 0.154f
+            val depth = z * 0.988f - point.y * 0.154f
+            return Point3(x, y, depth)
         }
         fun project(point: Point3): Offset {
             val perspective = 225f / (225f - point.z)
@@ -107,9 +107,12 @@ internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier =
                         first, last, scale * 0.47f)
                 }
             } else {
-                for (grain in weave) {
+                for ((index, grain) in weave.withIndex()) {
                     val point = at(grain.x, grain.y)
-                    drawCircle(Color.White.copy(alpha = 0.11f), scale * 0.44f, point)
+                    val highlight = index % 3 == 0
+                    drawCircle(
+                        if (highlight) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.24f),
+                        scale * (0.24f + (index % 5) * 0.07f), point)
                 }
                 val z = face.points.first().z
                 if (face.material == Material.COVER && face.points.all { it.z == z }) {
@@ -119,14 +122,28 @@ internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier =
                         corners.drop(1).forEach { lineTo(it.x,it.y) }
                         close()
                     }
-                    drawPath(inset, Color.White.copy(alpha = 0.29f), style = Stroke(scale))
+                    drawPath(inset, Color.Black.copy(alpha = 0.42f), style = Stroke(2f * scale))
+                    for (side in listOf(0.085f, 0.915f)) {
+                        for (step in 0..29) {
+                            val v = 0.08f + step * 0.028f
+                            drawLine(lerp(c, Color(0xFFEED9B8), 0.64f), at(side, v),
+                                at(side, v + 0.012f), 0.48f * scale)
+                        }
+                    }
+                    for (side in listOf(0.065f, 0.935f)) {
+                        for (step in 0..21) {
+                            val u = 0.10f + step * 0.037f
+                            drawLine(lerp(c, Color(0xFFEED9B8), 0.64f), at(u, side),
+                                at(u + 0.015f, side), 0.48f * scale)
+                        }
+                    }
                     if (z > 0f) for (line in 0..2) {
                         val y = 0.38f + line * 0.055f
                         drawLine(Color(0xFFFFD899), at(0.32f,y), at(if (line == 2) 0.55f else 0.68f,y), scale * 1.7f)
                     }
                 }
             }
-            drawPath(outline, Color.Black.copy(alpha = 0.28f), style = Stroke(scale * 0.6f))
+
         }
     }
 }

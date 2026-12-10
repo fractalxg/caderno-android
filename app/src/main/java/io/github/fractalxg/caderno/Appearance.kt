@@ -20,49 +20,26 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 internal enum class AppPalette(val title: String, val accent: Color, val tint: Color, val background: Color, val isDark: Boolean = false, val ocean: Boolean = false) {
-    LAVENDER("Nebulosa", Color(0xFF564467), Color(0xFFE1D5F0), Color(0xFFF3F0F6)),
-    COBALT("Terra em órbita", Color(0xFF24568D), Color(0xFFCDE7F1), Color(0xFFF1F7FC)),
-    PEONY("Aurora", Color(0xFF26675A), Color(0xFFD9D6F3), Color(0xFFF2FAF4)),
-    GRAPHITE("Lua", Color(0xFF3F4A54), Color(0xFFD8E0E8), Color(0xFFF2F4F6)),
-    APRICOT("Marte", Color(0xFF854323), Color(0xFFFFD9C4), Color(0xFFFFF4ED)),
-    OCEAN("Maré", Color(0xFF24566B), Color(0xFFCBE8F4), Color(0xFFF0F6F8), ocean = true),
-    FOREST("Erva-marinha", Color(0xFF345A40), Color(0xFFD6E9D7), Color(0xFFF1F6F0), ocean = true),
-    TERRACOTTA("Coral", Color(0xFF813E30), Color(0xFFF5D9CD), Color(0xFFFFF5EF), ocean = true),
-    JUNIPER("Laguna", Color(0xFF22605E), Color(0xFFCCEBE5), Color(0xFFEEF8F5), ocean = true),
-    HONEY("Areia", Color(0xFF6F5011), Color(0xFFF5E3A9), Color(0xFFFFF9E9), ocean = true),
-    MIDNIGHT("Via Láctea", Color(0xFFACC7FF), Color(0xFF23385C), Color(0xFF101827), true),
-    PLUM("Pulsar", Color(0xFFE0B9F4), Color(0xFF4D3058), Color(0xFF201525), true),
-    EMBER("Supernova", Color(0xFFFFB59F), Color(0xFF563229), Color(0xFF271917), true),
-    ONYX("Eclipse", Color(0xFFD1D8DF), Color(0xFF3A424D), Color(0xFF181B20), true),
-    INDIGO("Saturno", Color(0xFFF1D398), Color(0xFF50402F), Color(0xFF241E26), true),
-    PINE("Floresta de algas", Color(0xFFA6D8B1), Color(0xFF244737), Color(0xFF101F19), true, ocean = true),
-    AUBERGINE("Anêmona", Color(0xFFE4B4DF), Color(0xFF54314E), Color(0xFF271626), true, ocean = true),
-    DEEP_TEAL("Abismo", Color(0xFFA5BDF2), Color(0xFF20365A), Color(0xFF0B1428), true, ocean = true),
-    WINE("Recife ao anoitecer", Color(0xFFFFAE91), Color(0xFF244F57), Color(0xFF11282E), true, ocean = true),
-    BRONZE("Costa noturna", Color(0xFFF6CA82), Color(0xFF514025), Color(0xFF241C13), true, ocean = true);
-
-    val inspiration: String get() = when (this) {
-        LAVENDER -> "Nuvens violetas e poeira estelar"
-        COBALT -> "Oceanos azuis e nuvens vistas do espaço"
-        PEONY -> "Verde do oxigênio e violeta do nitrogênio"
-        GRAPHITE -> "Cinza mineral do solo lunar"
-        APRICOT -> "Poeira avermelhada rica em óxidos de ferro"
-        MIDNIGHT -> "Faixa azulada de estrelas sobre o céu escuro"
-        PLUM -> "Pulsos violeta sobre fundo quase negro"
-        EMBER -> "Brilho quente de uma explosão estelar"
-        ONYX -> "Halo claro ao redor de um disco escuro"
-        INDIGO -> "Anéis dourados sobre um céu escuro"
-        OCEAN -> "Azul de águas rasas iluminadas"
-        FOREST -> "Verde das pradarias submersas"
-        TERRACOTTA -> "Rosa e laranja dos corais"
-        JUNIPER -> "Verde-água de uma lagoa costeira"
-        HONEY -> "Dourado da areia na beira d’água"
-        PINE -> "Verdes densos de um bosque de algas"
-        AUBERGINE -> "Tentáculos violetas sobre rocha escura"
-        DEEP_TEAL -> "Azul profundo da zona sem luz solar"
-        WINE -> "Coral quente sob água azul-petróleo"
-        BRONZE -> "Luz âmbar refletida na costa à noite"
-    }
+    LAVENDER("Nebulosa", Color(0xFF6750A4), Color(0xFFE5D9FC), Color(0xFFF8F3FF)),
+    COBALT("Terra em órbita", Color(0xFF255D99), Color(0xFFC5E4FA), Color(0xFFECF7FF)),
+    PEONY("Aurora", Color(0xFF246B53), Color(0xFFD5E3C2), Color(0xFFF2FAE9)),
+    GRAPHITE("Lua", Color(0xFF4C545D), Color(0xFFD9DFE3), Color(0xFFF1F4F5)),
+    APRICOT("Marte", Color(0xFF9B432D), Color(0xFFF8C8B3), Color(0xFFFFF2EA)),
+    OCEAN("Maré", Color(0xFF007E92), Color(0xFFBAF0F3), Color(0xFFE9FAFB), ocean = true),
+    FOREST("Erva-marinha", Color(0xFF516A25), Color(0xFFDCE8AE), Color(0xFFF5F8E7), ocean = true),
+    TERRACOTTA("Coral", Color(0xFFAD3154), Color(0xFFFCCBDA), Color(0xFFFFF0F4), ocean = true),
+    JUNIPER("Laguna", Color(0xFF00735E), Color(0xFFB4E9CE), Color(0xFFEAFBF3), ocean = true),
+    HONEY("Areia", Color(0xFF846000), Color(0xFFFFE3A0), Color(0xFFFFF9E9), ocean = true),
+    MIDNIGHT("Via Láctea", Color(0xFF9CAEFF), Color(0xFF2B356C), Color(0xFF121633), true),
+    PLUM("Pulsar", Color(0xFFCE94FA), Color(0xFF4D2266), Color(0xFF231234), true),
+    EMBER("Supernova", Color(0xFFFF9678), Color(0xFF6A2623), Color(0xFF351618), true),
+    ONYX("Eclipse", Color(0xFFF0F2FF), Color(0xFF323746), Color(0xFF161820), true),
+    INDIGO("Saturno", Color(0xFFFFE0A9), Color(0xFF513842), Color(0xFF27202D), true),
+    PINE("Floresta de algas", Color(0xFF9CDA86), Color(0xFF264D26), Color(0xFF102415), true, ocean = true),
+    AUBERGINE("Anêmona", Color(0xFFFFA1CB), Color(0xFF5F264A), Color(0xFF35152B), true, ocean = true),
+    DEEP_TEAL("Abismo", Color(0xFF67C6FF), Color(0xFF123E63), Color(0xFF091B30), true, ocean = true),
+    WINE("Recife ao anoitecer", Color(0xFFFFA495), Color(0xFF245A58), Color(0xFF092F2D), true, ocean = true),
+    BRONZE("Costa noturna", Color(0xFF7FE3D4), Color(0xFF234B55), Color(0xFF12272E), true, ocean = true);
 
     fun colors(): ColorScheme {
         if (isDark) {
@@ -157,10 +134,7 @@ private fun PaletteCard(palette: AppPalette, selected: Boolean, onSelect: () -> 
                 Box(Modifier.weight(1f).fillMaxHeight().background(color))
             }
         }
-        Column(Modifier.weight(1f)) {
-            Text(palette.title, style = MaterialTheme.typography.titleSmall)
-            Text(palette.inspiration, color = theme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        }
+        Text(palette.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
         if (selected) RadioButton(selected = true, onClick = null, modifier = Modifier.size(20.dp))
     }
 }

@@ -156,7 +156,7 @@ internal fun PageCurlOverlay(
             fold.draw(native, front, next, size.width, size.height, progress,
                 forward = from < to, anchor = if (scripted == null) touch.startY else 0.7f,
                 drag = if (scripted == null) touch.dragY else -0.045f, spread = perSpread == 2, backdrop = backdrop, cornerRadius = PaperCornerRadius.toPx(),
-                borderWidth = 1.dp.toPx())
+                borderWidth = 1.dp.toPx(), bindingWidth = if (perSpread == 2) 14.dp.toPx() else 0f)
         }
     }
 }
@@ -193,12 +193,13 @@ private class PageFold {
         style = Paint.Style.STROKE
     }
     private val reverse = Matrix()
+    private var binding: LinearGradient? = null
     private val source = FloatArray(8)
     private val destination = FloatArray(8)
 
     fun draw(
         canvas: android.graphics.Canvas, front: Bitmap, next: Bitmap, width: Float, height: Float,
-        progress: Float, forward: Boolean, anchor: Float, drag: Float, spread: Boolean, backdrop: Int, cornerRadius: Float, borderWidth: Float
+        progress: Float, forward: Boolean, anchor: Float, drag: Float, spread: Boolean, backdrop: Int, cornerRadius: Float, borderWidth: Float, bindingWidth: Float
     ) {
         val frame = canvas.save()
         try {
@@ -206,6 +207,10 @@ private class PageFold {
             canvas.clipRect(face)
             canvas.drawColor(backdrop)
             val sheetWidth = if (spread) width / 2f else width
+            binding = if (bindingWidth > 0f) LinearGradient(
+                sheetWidth - bindingWidth / 2, 0f, sheetWidth + bindingWidth / 2, 0f,
+                intArrayOf(0x00000000, 0x2E000000, 0x00000000), null, Shader.TileMode.CLAMP)
+                else null
             val radius = cornerRadius.coerceAtMost(minOf(sheetWidth, height) / 2f)
             outlines.rewind()
             outlines.addRoundRect(0f, 0f, sheetWidth, height, radius, radius, android.graphics.Path.Direction.CW)
@@ -318,6 +323,11 @@ private class PageFold {
         val layer = canvas.save()
         canvas.clipPath(outlines)
         canvas.drawBitmap(bitmap, null, face, paint)
+        binding?.let {
+            shade.shader = it
+            canvas.drawRect(face, shade)
+            shade.shader = null
+        }
         canvas.drawPath(outlines, rim)
         canvas.restoreToCount(layer)
     }

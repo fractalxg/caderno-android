@@ -718,6 +718,7 @@ private fun NoteEditor(
                             snapPositionalThreshold = 0.48f
                         )
                     },
+                    overscrollEffect = if (landscape) null else androidx.compose.foundation.rememberOverscrollEffect(),
                     pageSpacing = 12.dp,
                     beyondViewportPageCount = 1
                 ) { spread ->
@@ -767,12 +768,12 @@ private fun NoteEditor(
                         }
                     }
                 }
-                if (pageCurlEnabled) {
-                    PageCurlOverlay(note, pager, paperSize, screenDensity, touch, scriptedCurl, perSpread, Modifier.matchParentSize())
-                }
                 if (landscape) {
                     Box(Modifier.align(Alignment.Center).fillMaxHeight().width(14.dp).background(
                         Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.18f), Color.Transparent))))
+                }
+                if (pageCurlEnabled) {
+                    PageCurlOverlay(note, pager, paperSize, screenDensity, touch, scriptedCurl, perSpread, Modifier.matchParentSize())
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,

@@ -1,6 +1,7 @@
 package io.github.fractalxg.caderno
 
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,14 +23,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.random.Random
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
 internal fun CoverPicker(color: Int, paper: PaperType, onColor: (Int) -> Unit) {
-    val choices = (listOf(MaterialTheme.colorScheme.primary.toArgb(), 0xFF304F9E.toInt(),
-        0xFF24566B.toInt(), 0xFF853D64.toInt(), 0xFF854323.toInt(), 0xFF30364A.toInt()) + color).distinct()
+    val choices = AppPalette.entries.map { it.title to it.accent.toArgb() }
     var choosing by remember { mutableStateOf(false) }
     Text("Capa dura", style = MaterialTheme.typography.titleMedium)
     FloatingNotebook(color, paper)
@@ -38,16 +44,21 @@ internal fun CoverPicker(color: Int, paper: PaperType, onColor: (Int) -> Unit) {
         Spacer(Modifier.width(8.dp))
         Text("Trocar cor da capa")
     }
-    if (choosing) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        choices.take(7).forEachIndexed { index, choice ->
-            IconToggleButton(checked = color == choice, onCheckedChange = { onColor(choice) },
-                modifier = Modifier.size(32.dp)) {
-                Box(Modifier.size(24.dp).background(Color(choice), CircleShape)
-                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(painterResource(R.drawable.ic_caderno),
-                        contentDescription = "Cor da capa ${index + 1}",
-                        tint = if (color == choice) Color.White else Color.Transparent,
-                        modifier = Modifier.size(15.dp))
+    if (choosing) Column(Modifier.fillMaxWidth()) {
+        choices.chunked(5).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                row.forEach { (title, choice) ->
+                    val swatch = Color(choice)
+                    IconToggleButton(checked = color == choice, onCheckedChange = { onColor(choice) },
+                        modifier = Modifier.size(44.dp)) {
+                        Box(Modifier.size(30.dp).background(swatch, CircleShape)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(painterResource(R.drawable.ic_caderno), contentDescription = title,
+                                tint = if (color != choice) Color.Transparent
+                                    else if (swatch.luminance() > 0.45f) Color.Black else Color.White,
+                                modifier = Modifier.size(16.dp))
+                        }
+                    }
                 }
             }
         }
@@ -74,6 +85,7 @@ internal fun NotebookGallery(note: Note, onOpen: (Int) -> Unit, onDismiss: () ->
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 FloatingNotebook(note.coverColor, note.paperFor(0).type)
+                Spacer(Modifier.height(12.dp))
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val cardWidth = (maxWidth * 0.49f).coerceIn(1.dp, 126.dp)
                     HorizontalPager(pager, modifier = Modifier.fillMaxWidth().height(174.dp),
@@ -94,9 +106,26 @@ internal fun NotebookGallery(note: Note, onOpen: (Int) -> Unit, onDismiss: () ->
                             scaleY = scaleX
                             alpha = 1f - abs(distance) * 0.16f
                             cameraDistance = 18.dp.toPx()
-                        }, shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                            bitmap?.let { Image(it, "Prévia da página ${index + 1}", Modifier.padding(5.dp)) }
+                        }, shape = RoundedCornerShape(3.dp), shadowElevation = 3.dp,
+                            color = note.paperFor(index).type.color) {
+                            Box {
+                                bitmap?.let { Image(it, "Prévia da página ${index + 1}",
+                                    Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                                val fibers = remember(index) {
+                                    val random = Random(index + 128)
+                                    List(140) { Offset(random.nextFloat(), random.nextFloat()) }
+                                }
+                                Canvas(Modifier.matchParentSize()) {
+                                    drawRect(Brush.horizontalGradient(listOf(
+                                        Color.Black.copy(alpha = 0.10f), Color.Transparent,
+                                        Color.Transparent, Color.Black.copy(alpha = 0.05f))))
+                                    fibers.forEachIndexed { grain, point ->
+                                        drawCircle(
+                                            if (grain % 2 == 0) Color(0x0C7D6344) else Color(0x19FFFFFF),
+                                            0.45.dp.toPx(), Offset(point.x * size.width, point.y * size.height))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
