@@ -393,9 +393,15 @@ private fun Library(
     onRename: (Note) -> Unit, onBookmark: (Note) -> Unit, onTrash: () -> Unit, onNew: () -> Unit
 ) {
     Box(modifier.fillMaxHeight()) {
+        Row(Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("Caderno", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.Black, letterSpacing = (-1.5).sp)
+            SettingsButton(onAppearance)
+        }
         LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 78.dp),
+            Modifier.fillMaxSize().padding(top = 62.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 78.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -405,11 +411,6 @@ private fun Library(
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 50.dp, bottomEnd = 24.dp, bottomStart = 14.dp)
                 ) {
                     Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Caderno", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall,
-                                fontWeight = FontWeight.Black, letterSpacing = (-1.5).sp)
-                            SettingsButton(onAppearance)
-                        }
                         Text("Anotações à mão", style = MaterialTheme.typography.bodyLarge)
                         Button(onClick = onNew) { Text("Nova nota") }
                     }
