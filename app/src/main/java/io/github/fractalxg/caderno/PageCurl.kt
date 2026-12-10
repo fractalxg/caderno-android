@@ -383,10 +383,13 @@ internal fun PageNavigationDialog(
     val page = destination.toIntOrNull()?.takeIf { it in 1..count }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Ir para a página") },
         text = {
-            OutlinedTextField(destination, { destination = it }, Modifier.fillMaxWidth(),
-                label = { Text("Número da página") }, supportingText = { Text("De 1 a $count") },
-                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                isError = destination.isNotBlank() && page == null)
+            androidx.compose.foundation.layout.Column {
+                Text("Página atual: ${current + 1} de $count", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(destination, { destination = it }, Modifier.fillMaxWidth(),
+                    label = { Text("Página de destino") }, supportingText = { Text("De 1 a $count") },
+                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = destination.isNotBlank() && page == null)
+            }
         },
         confirmButton = {
             TextButton(enabled = page != null, onClick = { page?.let { onApply(it - 1) } }) { Text("Ir") }

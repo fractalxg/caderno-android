@@ -11,6 +11,16 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
+internal enum class CoverFinish(val label: String) {
+    BACKGROUND("Fundo"), SURFACE("Tonal"), ACCENT("Destaque");
+
+    fun color(palette: AppPalette): Color = when (this) {
+        BACKGROUND -> palette.background
+        SURFACE -> palette.tint
+        ACCENT -> palette.accent
+    }
+}
+
 private data class CoverMark(val points: List<Offset>, val strength: Float, val filled: Boolean = false)
 
 private val coverPatterns = AppPalette.entries.associateWith { palette ->
@@ -87,10 +97,41 @@ private val coverPatterns = AppPalette.entries.associateWith { palette ->
     }
 }
 
-internal fun DrawScope.drawCoverPattern(palette: AppPalette, base: Color, lineWidth: Float,
+private val finishPatterns = AppPalette.entries.associateWith { palette ->
+    val offset = palette.ordinal * 0.57f
+    val backgroundRandom = Random(761 + palette.ordinal * 29)
+    val background = List(50) {
+        val x = 0.12f + backgroundRandom.nextFloat() * 0.76f
+        val y = 0.10f + backgroundRandom.nextFloat() * 0.80f
+        val r = 0.007f + backgroundRandom.nextFloat() * 0.018f
+        if (palette.ocean) CoverMark(List(13) { step ->
+            val angle = step * 2f * PI.toFloat() / 12f
+            Offset(x + cos(angle) * r, y + sin(angle) * r)
+        }, 0.16f)
+        else CoverMark(listOf(Offset(x - r,y), Offset(x,y-r), Offset(x+r,y), Offset(x,y+r)), 0.16f, true)
+    }
+    val tonal = List(10) { row ->
+        val samples = List(32) { sample ->
+            val t = sample / 31f
+            if (palette.ocean) {
+                Offset(0.12f + 0.76f * t, 0.16f + row * 0.074f +
+                    sin(t * (8f + palette.ordinal % 5) + offset + row * 0.37f) * 0.05f)
+            } else {
+                val angle = t * (PI.toFloat() * 1.68f) + offset
+                val radius = 0.085f + row * 0.031f
+                Offset(0.50f + cos(angle) * radius, 0.50f + sin(angle) * radius * 0.87f)
+            }
+        }
+        CoverMark(samples, if (row % 3 == 0) 0.25f else 0.14f)
+    }
+    mapOf(CoverFinish.BACKGROUND to background, CoverFinish.SURFACE to tonal,
+        CoverFinish.ACCENT to coverPatterns.getValue(palette))
+}
+
+internal fun DrawScope.drawCoverPattern(palette: AppPalette, base: Color, lineWidth: Float, finish: CoverFinish = CoverFinish.ACCENT,
                                        project: (Offset) -> Offset) {
     val tone = if (base.luminance() < 0.38f) Color.White else Color(0xFF232039)
-    for (mark in coverPatterns.getValue(palette)) {
+    for (mark in finishPatterns.getValue(palette).getValue(finish)) {
         val path = Path()
         for ((index, point) in mark.points.withIndex()) {
             val projected = project(point)

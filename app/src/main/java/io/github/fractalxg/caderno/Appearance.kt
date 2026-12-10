@@ -126,7 +126,6 @@ internal fun AppearanceDialog(
 
 @Composable
 private fun PaletteCard(palette: AppPalette, selected: Boolean, onSelect: () -> Unit, modifier: Modifier) {
-    val colors = remember(palette) { palette.colors() }
     val theme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(14.dp)
     Row(modifier.clip(shape)
@@ -137,9 +136,10 @@ private fun PaletteCard(palette: AppPalette, selected: Boolean, onSelect: () -> 
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.width(58.dp).height(35.dp).clip(RoundedCornerShape(7.dp))
             .border(1.dp, theme.outlineVariant, RoundedCornerShape(7.dp))) {
-            for (color in listOf(colors.background, colors.primaryContainer, colors.primary)) {
+            for (finish in CoverFinish.entries) {
+                val color = finish.color(palette)
                 Canvas(Modifier.weight(1f).fillMaxHeight().background(color)) {
-                    drawCoverPattern(palette, color, 0.65.dp.toPx()) { p ->
+                    drawCoverPattern(palette, color, 0.65.dp.toPx(), finish) { p ->
                         Offset(p.x * size.width, p.y * size.height)
                     }
                 }

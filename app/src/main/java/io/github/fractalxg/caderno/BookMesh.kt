@@ -91,8 +91,7 @@ private val weave = Random(238).let { random -> List(460) { Offset(random.nextFl
 internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier = Modifier,
                               pages: List<android.graphics.Bitmap> = emptyList(), pageIndex: Int = 0) {
     val cover = Color(color)
-    val palette = coverColors.entries.firstOrNull { it.value == color }?.key
-        ?: AppPalette.entries.firstOrNull { it.accent == cover }
+    val finish = findCoverFinish(color)
     val textureMatrix = remember { android.graphics.Matrix() }
     val texturePaint = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG) }
     val motion = remember { BookMotion() }
@@ -247,7 +246,9 @@ internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier =
                 }
                 val z = face.points.first().z
                 if (face.material == Material.COVER && face.points.all { it.z == z }) {
-                    if (palette != null) drawCoverPattern(palette, c, 0.77f * scale) { at(it.x, it.y) }
+                    finish?.let { (palette, type) ->
+                        drawCoverPattern(palette, c, 0.77f * scale, type) { at(it.x, it.y) }
+                    }
                     val inset = Path().apply {
                         val corners = listOf(at(0.09f,0.07f), at(0.91f,0.07f), at(0.91f,0.93f), at(0.09f,0.93f))
                         moveTo(corners[0].x, corners[0].y)

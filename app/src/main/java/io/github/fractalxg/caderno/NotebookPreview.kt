@@ -44,32 +44,42 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.withContext
 
-internal val coverColors = AppPalette.entries.zip(listOf(
+private val legacyCoverColors = AppPalette.entries.zip(listOf(
         0xFF593782, 0xFF15264F, 0xFF32634F, 0xFF4B5059, 0xFFA7412D,
         0xFF156C91, 0xFF79842C, 0xFFB43876, 0xFF167978, 0xFFC58132,
         0xFF6A84DA, 0xFFAA79DA, 0xFFFF623D, 0xFFF0EEE4, 0xFFD7B565,
         0xFFA7D860, 0xFFF496C4, 0xFF7CC4F7, 0xFF823C39, 0xFF86E3CF
     )).associate { (palette, swatch) -> palette to swatch.toInt() }
 
+internal fun findCoverFinish(color: Int): Pair<AppPalette, CoverFinish>? {
+    for (palette in AppPalette.entries) {
+        val finish = CoverFinish.entries.firstOrNull { it.color(palette).toArgb() == color }
+        if (finish != null) return palette to finish
+    }
+    return legacyCoverColors.entries.firstOrNull { it.value == color }?.key?.let { it to CoverFinish.ACCENT }
+}
+
 @Composable
 internal fun CoverPicker(color: Int, paper: PaperType, onColor: (Int) -> Unit) {
-    val choices = coverColors.entries.toList()
+    val finish = findCoverFinish(color)
     var choosing by remember { mutableStateOf(false) }
     Text("Capa dura", style = MaterialTheme.typography.titleMedium)
     FloatingNotebook(color, paper)
     OutlinedButton(onClick = { choosing = !choosing }, modifier = Modifier.fillMaxWidth()) {
         Icon(painterResource(R.drawable.ic_palette), null)
         Spacer(Modifier.width(8.dp))
-        val selectedTitle = choices.firstOrNull { it.value == color }?.key?.title
+        val selectedTitle = finish?.let { (palette, type) -> "${palette.title} · ${type.label}" }
         Text(if (selectedTitle == null) "Trocar cor da capa" else "Capa · $selectedTitle")
     }
     if (choosing) Column(Modifier.fillMaxWidth()) {
-        choices.chunked(5).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                row.forEach { (palette, choice) ->
-                    val swatch = Color(choice)
+        AppPalette.entries.forEach { palette ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(palette.title, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                CoverFinish.entries.forEach { type ->
+                    val swatch = type.color(palette)
+                    val choice = swatch.toArgb()
                     IconToggleButton(checked = color == choice, onCheckedChange = { onColor(choice) },
-                        modifier = Modifier.size(44.dp).semantics { contentDescription = palette.title }) {
+                        modifier = Modifier.size(44.dp).semantics { contentDescription = "${palette.title}, ${type.label}" }) {
                         val selected = color == choice
                         val ring = MaterialTheme.colorScheme.primary
                         Box(Modifier.size(37.dp)
@@ -77,7 +87,7 @@ internal fun CoverPicker(color: Int, paper: PaperType, onColor: (Int) -> Unit) {
                                 if (selected) ring else MaterialTheme.colorScheme.outlineVariant, CircleShape)
                             .padding(4.dp).clip(CircleShape).background(swatch), contentAlignment = Alignment.Center) {
                             Canvas(Modifier.matchParentSize()) {
-                                drawCoverPattern(palette, swatch, 0.8.dp.toPx()) { p ->
+                                drawCoverPattern(palette, swatch, 0.8.dp.toPx(), type) { p ->
                                     Offset(p.x * size.width, p.y * size.height)
                                 }
                             }

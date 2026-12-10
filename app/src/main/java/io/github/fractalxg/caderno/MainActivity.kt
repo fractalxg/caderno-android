@@ -35,6 +35,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalViewConfiguration
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
@@ -511,6 +517,32 @@ private fun Library(
 }
 
 @Composable
+private fun PageTurnButton(label: String, enabled: Boolean, onTurn: () -> Unit) {
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    val turn by rememberUpdatedState(onTurn)
+    val longPress = LocalViewConfiguration.current.longPressTimeoutMillis
+    LaunchedEffect(pressed, enabled) {
+        if (pressed && enabled) {
+            delay(longPress)
+            while (true) {
+                turn()
+                delay(920L)
+            }
+        }
+    }
+    Box(Modifier
+        .clip(RoundedCornerShape(24.dp))
+        .combinedClickable(enabled = enabled, role = Role.Button, interactionSource = interactions,
+            indication = androidx.compose.material3.ripple(), onLongClick = {}, onClick = onTurn)
+        .heightIn(min = 48.dp).padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center) {
+        Text(label, color = if (enabled) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f), style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
 private fun NoteEditor(
     note: Note, modifier: Modifier, landscape: Boolean, initialPage: Int, update: ((Note) -> Note) -> Unit, onAppearance: () -> Unit,
     colors: List<Int>, onColor: (BrushKind, Int) -> Unit, pageSound: PageTurnSound?, eraserSound: EraserMotionSound?,
@@ -848,16 +880,14 @@ private fun NoteEditor(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = !navigating && pager.currentPage > 0,
-                    onClick = { turn(-1) }) { Text("Anterior") }
+                PageTurnButton("Anterior", enabled = pager.currentPage > 0) { turn(-1) }
                 TextButton(enabled = !navigating && !pager.isScrollInProgress, onClick = { navigationOpen = true }) {
                     val first = pager.currentPage * perSpread + 1
                     val last = (first + perSpread - 1).coerceAtMost(pageCount)
                     val label = if (first == last) "Página $first" else "Páginas $first–$last"
                     Text("$label / ${pageCount}", style = MaterialTheme.typography.labelLarge)
                 }
-                TextButton(enabled = !navigating && pager.currentPage + 1 < pager.pageCount,
-                    onClick = { turn(1) }) { Text("Próxima") }
+                PageTurnButton("Próxima", enabled = pager.currentPage + 1 < pager.pageCount) { turn(1) }
             }
             if (landscape) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
