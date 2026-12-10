@@ -298,15 +298,10 @@ internal fun Paper(
                 style = Stroke(1.dp.toPx()))
         }
         if (focusedHighlight != null && glow.value > 0f) {
+            drawRect(Color.Black.copy(alpha = 0.19f * glow.value))
             drawIntoCanvas { canvas ->
-                val native = canvas.nativeCanvas
-                val layer = native.saveLayer(0f, 0f, size.width, size.height, null)
-                for (stroke in focusedHighlight.strokes) {
-                    val color = androidx.compose.ui.graphics.lerp(Color(stroke.color), Color.White, 0.42f).toArgb()
-                    brush.draw(native, stroke.points, size.width, density, stroke.weight, BrushKind.HIGHLIGHTER,
-                        color, intensity = 0.57f * glow.value)
-                }
-                native.restoreToCount(layer)
+                brush.outlineHighlight(canvas.nativeCanvas, focusedHighlight.strokes,
+                    size.width, size.height, density, glow.value)
             }
         }
     }
@@ -337,6 +332,31 @@ internal class InkBrush {
     private var graphiteColor: Int? = null
     private var graphiteFilter: PorterDuffColorFilter? = null
     private val replaceColor = PorterDuffXfermode(PorterDuff.Mode.SRC)
+    private val highlightCutout = Paint().apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+    }
+
+    fun outlineHighlight(canvas: NativeCanvas, strokes: List<PenStroke>, width: Float, height: Float,
+                         density: Float, pulse: Float) {
+        val rim = canvas.saveLayer(0f, 0f, width, height, null)
+        for ((extra, color, alpha) in listOf(
+            Triple(7f, 0xFFFFB400.toInt(), 0.13f),
+            Triple(4f, 0xFFFFDB00.toInt(), 0.52f),
+            Triple(2f, 0xFFFFF647.toInt(), 0.97f)
+        )) {
+            for (stroke in strokes) {
+                draw(canvas, stroke.points, width, density, stroke.weight + extra, stroke.kind,
+                    color, intensity = alpha * pulse)
+            }
+        }
+        val mask = canvas.saveLayer(0f, 0f, width, height, highlightCutout)
+        for (stroke in strokes) {
+            draw(canvas, stroke.points, width, density, stroke.weight, stroke.kind,
+                android.graphics.Color.WHITE, intensity = 1f)
+        }
+        canvas.restoreToCount(mask)
+        canvas.restoreToCount(rim)
+    }
 
     fun draw(target: NativeCanvas, points: List<InkPoint>, scale: Float, density: Float,
              weight: Float, kind: BrushKind, color: Int, opacity: Float = 1f, smoothing: Float = 1f, intensity: Float = 0.37f) {

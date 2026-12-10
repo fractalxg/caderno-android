@@ -11,6 +11,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -28,6 +30,9 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.random.Random
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -94,6 +99,7 @@ internal fun NotebookGallery(note: Note, onOpen: (Int) -> Unit, onDismiss: () ->
     val center = if (count > 1) Int.MAX_VALUE / 2 / count * count else 0
     val pager = rememberPagerState(initialPage = center) { if (count > 1) Int.MAX_VALUE else 1 }
     val selected = pager.currentPage % count
+    val fling = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(12))
     LaunchedEffect(pager, note.pages.size) {
         if (note.pages.size > 1) while (true) {
             delay(2400)
@@ -111,7 +117,8 @@ internal fun NotebookGallery(note: Note, onOpen: (Int) -> Unit, onDismiss: () ->
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val cardWidth = (maxWidth * 0.49f).coerceIn(1.dp, 126.dp)
                     HorizontalPager(pager, modifier = Modifier.fillMaxWidth().height(174.dp),
-                        pageSize = PageSize.Fixed(cardWidth), pageSpacing = 9.dp,
+                        pageSize = PageSize.Fixed(cardWidth), pageSpacing = 12.dp,
+                        flingBehavior = fling,
                         contentPadding = PaddingValues(horizontal = (maxWidth - cardWidth) / 2),
                         userScrollEnabled = count > 1) { slot ->
                         val index = slot % count
@@ -123,12 +130,14 @@ internal fun NotebookGallery(note: Note, onOpen: (Int) -> Unit, onDismiss: () ->
                         }
                         Surface(Modifier.fillMaxSize().graphicsLayer {
                             val distance = (slot - pager.currentPage - pager.currentPageOffsetFraction).coerceIn(-2f, 2f)
-                            rotationY = -distance * 17f
+                            rotationY = -distance * 23f
+                            rotationZ = distance * 2f
+                            translationY = abs(distance) * 5.dp.toPx()
                             scaleX = 1f - abs(distance) * 0.08f
                             scaleY = scaleX
                             alpha = 1f - abs(distance) * 0.16f
                             cameraDistance = 18.dp.toPx()
-                        }, shape = RoundedCornerShape(3.dp), shadowElevation = 3.dp,
+                        }, shape = RoundedCornerShape(3.dp), shadowElevation = 5.dp,
                             color = note.paperFor(index).type.color) {
                             Box {
                                 bitmap?.let { Image(it, "Prévia da página ${index + 1}",
@@ -141,6 +150,15 @@ internal fun NotebookGallery(note: Note, onOpen: (Int) -> Unit, onDismiss: () ->
                                     drawRect(Brush.horizontalGradient(listOf(
                                         Color(0x277B5129), Color(0x07B38B52),
                                         Color.Transparent, Color(0x1D896033))))
+                                    val rim = 1.dp.toPx()
+                                    val rounded = CornerRadius(3.dp.toPx())
+                                    drawRoundRect(
+                                        Brush.linearGradient(listOf(Color(0xBAFFFAE9), Color.Transparent, Color(0xA08A6E43))),
+                                        topLeft = Offset(rim / 2f, rim / 2f),
+                                        size = Size(size.width - rim, size.height - rim),
+                                        cornerRadius = rounded, style = Stroke(rim))
+                                    drawLine(Color(0x6C8C7048), Offset(rim, size.height - rim),
+                                        Offset(size.width - rim, size.height - rim), rim)
                                     val corner = (size.width * 0.13f).coerceAtMost(15.dp.toPx())
                                     val onRight = index % 2 == 0
                                     val edge = if (onRight) size.width else 0f

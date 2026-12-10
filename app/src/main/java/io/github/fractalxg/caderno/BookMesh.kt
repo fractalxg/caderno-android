@@ -1,6 +1,6 @@
 package io.github.fractalxg.caderno
 
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,16 +8,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.abs
 import kotlin.math.sin
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 private data class Point3(val x: Float, val y: Float, val z: Float)
@@ -35,67 +39,136 @@ private fun solid(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Flo
         listOf(1f, 0.87f, 1.07f, 0.77f, 0.85f, 0.94f)[index]) }
 }
 
-private val bookMesh =
-    solid(-43f,-57f,-12f,43f,57f,-9f,Material.COVER) +
-    solid(-43f,-53f,-9f,39f,53f,9f,Material.PAPER).filter { face ->
-        face.points.any { it.z != face.points.first().z }
-    } +
-    solid(-43f,-57f,9f,43f,57f,12f,Material.COVER) +
-    solid(-48f,-57f,-12f,-43f,57f,12f,Material.SPINE)
+private data class BookPart(val faces: List<BookFace>, val hinge: Float, val swing: Float)
+
+private val spine = BookPart(solid(-48f,-57f,-12f,-43f,57f,12f,Material.SPINE), 0f, 0f)
+private val back = BookPart(solid(-43f,-57f,-12f,43f,57f,-9f,Material.COVER), -9f, -0.48f)
+private val front = BookPart(solid(-43f,-57f,9f,43f,57f,12f,Material.COVER), 9f, 1f)
+private val closedPaper = BookPart(solid(-43f,-53f,-9f,39f,53f,9f,Material.PAPER).filter { face ->
+    face.points.any { it.z != face.points.first().z }
+}, 0f, 0f)
+private val loosePaper = List(6) { index ->
+    val z = -8.9f + index * 3f
+    BookPart(solid(-43f,-53f,z,39f - index * 0.13f,53f,z + 2.8f,Material.PAPER),
+        z, (index - 2f) * 0.17f)
+}
+
+private class BookMotion {
+    var yaw by mutableFloatStateOf(0.5f)
+    var pitch by mutableFloatStateOf(0.15f)
+    var roll by mutableFloatStateOf(0f)
+    var opening by mutableFloatStateOf(0f)
+    var dragging = false
+    var yawSpeed = 0f
+    var pitchSpeed = 0f
+    private var openingSpeed = 0f
+
+    fun frame(dt: Float) {
+        if (!dragging) {
+            val revolutions = (2 * PI).toFloat()
+            val restingPitch = 0.15f + ((pitch - 0.15f) / revolutions).roundToInt() * revolutions
+            yawSpeed += (0.68f - yawSpeed) * (1f - exp(-1.7f * dt))
+            pitchSpeed = (pitchSpeed + (restingPitch - pitch) * 6f * dt) * exp(-4.4f * dt)
+            yaw += yawSpeed * dt
+            pitch += pitchSpeed * dt
+            roll *= exp(-1.4f * dt)
+        }
+        val speed = hypot(yawSpeed, pitchSpeed)
+        val gravity = (sin(pitch) * 0.5f + cos(yaw) * 0.23f).coerceAtLeast(0f)
+        val movement = ((speed - 0.7f) / 5f).coerceIn(0f, 1f)
+        val target = (movement * (0.30f + 0.53f * gravity) + if (dragging) gravity * 0.4f else 0f)
+            .coerceIn(0f, 0.86f)
+        openingSpeed = (openingSpeed + (target - opening) * 14f * dt) * exp(-5f * dt)
+        opening = (opening + openingSpeed * dt).coerceIn(0f, 0.9f)
+    }
+}
 
 private val weave = Random(238).let { random -> List(460) { Offset(random.nextFloat(), random.nextFloat()) } }
 
 @Composable
 internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier = Modifier) {
     val cover = Color(color)
-    val fullTurn = (2 * PI).toFloat()
-    var angle by remember { mutableFloatStateOf(0.5f) }
-    var dragging by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    val motion = remember { BookMotion() }
+    LaunchedEffect(motion) {
         var previous = withFrameNanos { it }
-        while (true) {
-            withFrameNanos { now ->
-                if (!dragging) {
-                    val seconds = ((now - previous) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    angle = (angle + seconds * fullTurn / 7f) % fullTurn
-                }
-                previous = now
-            }
+        while (true) withFrameNanos { now ->
+            motion.frame(((now - previous) / 1_000_000_000f).coerceIn(0f, 0.04f))
+            previous = now
         }
     }
-    Canvas(modifier.fillMaxWidth().height(162.dp).pointerInput(Unit) {
-        detectHorizontalDragGestures(
-            onDragStart = { dragging = true },
-            onDragEnd = { dragging = false },
-            onDragCancel = { dragging = false }
-        ) { change, distance ->
+    Canvas(modifier.fillMaxWidth().height(162.dp).pointerInput(motion) {
+        var previousTime = 0L
+        detectDragGestures(
+            onDragStart = {
+                motion.dragging = true
+                motion.yawSpeed = 0f
+                motion.pitchSpeed = 0f
+                previousTime = 0L
+            },
+            onDragEnd = { motion.dragging = false },
+            onDragCancel = { motion.dragging = false }
+        ) { change, delta ->
             change.consume()
-            angle = (angle + distance / 130.dp.toPx() * PI.toFloat()) % fullTurn
+            val sensitivity = PI.toFloat() / 125.dp.toPx()
+            val dt = if (previousTime == 0L) 0.016f
+                else ((change.uptimeMillis - previousTime) / 1000f).coerceIn(0.008f, 0.10f)
+            previousTime = change.uptimeMillis
+            val dx = delta.x * sensitivity
+            val dy = -delta.y * sensitivity
+            motion.yaw += dx
+            motion.pitch += dy
+            val leverX = change.position.x / size.width - 0.5f
+            val leverY = change.position.y / size.height - 0.5f
+            motion.roll = (motion.roll - (leverX * dy + leverY * dx) * 0.58f).coerceIn(-0.85f, 0.85f)
+            motion.yawSpeed = (motion.yawSpeed * 0.56f + dx / dt * 0.44f).coerceIn(-9f, 9f)
+            motion.pitchSpeed = (motion.pitchSpeed * 0.56f + dy / dt * 0.44f).coerceIn(-9f, 9f)
         }
     }) {
+        val angle = motion.yaw
         val cy = cos(angle)
         val sy = sin(angle)
         val lift = sin(angle) * 1.6.dp.toPx()
-        val scale = minOf(size.height / 150f, size.width / 164f)
-        val origin = Offset(center.x, size.height * 0.43f + lift)
+        val scale = minOf(size.height / 172f, size.width / 164f)
+        val origin = Offset(center.x, size.height * 0.46f + lift)
         val shadowCenter = Offset(center.x + 10.dp.toPx(), size.height * 0.91f)
 
-        drawOval(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.23f),
-            Color.Transparent), startX = shadowCenter.x - 58f * scale, endX = shadowCenter.x + 58f * scale),
-            shadowCenter - Offset(58f * scale, 5f * scale), Size(116f * scale, 10f * scale))
+        val shadowRadius = (45f + 18f * abs(cy) + 12f * motion.opening) * scale
+        val contact = shadowCenter + Offset(8f * scale * sy, 0f)
+        scale(1f, 0.18f, pivot = contact) {
+            drawCircle(Brush.radialGradient(0f to Color.Black.copy(alpha = 0.31f),
+                0.42f to Color.Black.copy(alpha = 0.18f), 1f to Color.Transparent,
+                center = contact, radius = shadowRadius), radius = shadowRadius, center = contact)
+        }
 
         fun rotate(point: Point3): Point3 {
             val x = point.x * cy + point.z * sy
             val z = point.z * cy - point.x * sy
-            val y = point.y * 0.988f + z * 0.154f
-            val depth = z * 0.988f - point.y * 0.154f
-            return Point3(x, y, depth)
+            val cp = cos(motion.pitch)
+            val sp = sin(motion.pitch)
+            val y = point.y * cp + z * sp
+            val depth = z * cp - point.y * sp
+            val cr = cos(motion.roll)
+            val sr = sin(motion.roll)
+            return Point3(x * cr - y * sr, x * sr + y * cr, depth)
         }
         fun project(point: Point3): Offset {
             val perspective = 225f / (225f - point.z)
             return origin + Offset(point.x, point.y) * (scale * perspective)
         }
-        val faces = bookMesh.map { it to it.points.map(::rotate) }.sortedBy { (_, points) -> points.sumOf { it.z.toDouble() } }
+        val open = motion.opening
+        val parts = listOf(back, spine, front) + if (open < 0.018f) listOf(closedPaper) else loosePaper
+        val faces = parts.flatMap { part ->
+            val bend = open * part.swing
+            val c = cos(bend)
+            val s = sin(bend)
+            part.faces.map { face ->
+                face to face.points.map { point ->
+                    val x = point.x + 43f
+                    val z = point.z - part.hinge
+                    rotate(Point3(x * c - z * s - 43f, point.y, x * s + z * c + part.hinge))
+                }
+            }
+        }.sortedBy { (_, points) -> points.sumOf { it.z.toDouble() } }
         for ((face, rotated) in faces) {
             val p = rotated.map(::project)
             val a = p[1] - p[0]
@@ -120,10 +193,16 @@ internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier =
                 val bottom = p[3] + (p[2] - p[3]) * u
                 return top + (bottom - top) * v
             }
-            if (face.material == Material.PAPER) {
+            if (face.material == Material.PAPER && face.points.all { it.z == face.points.first().z }) {
+                for (grain in weave.take(95)) {
+                    drawLine(Color(0x266D5840), at(grain.x * 0.98f, grain.y),
+                        at(grain.x * 0.98f + 0.012f, grain.y), scale * 0.36f)
+                }
+            } else if (face.material == Material.PAPER) {
                 val depthAcross = face.points[0].z != face.points[1].z
-                for (layer in 1..18) {
-                    val t = layer / 19f
+                val layers = if (open < 0.018f) 18 else 3
+                for (layer in 1..layers) {
+                    val t = layer.toFloat() / (layers + 1)
                     val first = if (depthAcross) at(t, 0f) else at(0f, t)
                     val last = if (depthAcross) at(t, 1f) else at(1f, t)
                     drawLine(Color(0xFF6C5A3B).copy(alpha = if (layer % 5 == 0) 0.42f else 0.23f),
