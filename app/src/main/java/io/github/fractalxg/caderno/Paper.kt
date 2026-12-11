@@ -42,8 +42,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.input.pointer.RequestDisallowInterceptTouchEvent
-import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.motionEventSpy
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -93,7 +96,7 @@ internal fun Paper(
     }
     val active = remember { mutableStateListOf<InkPoint>() }
     var erasing by remember { mutableStateOf(false) }
-    var pointer by remember { mutableIntStateOf(-1) }
+    var pointer by remember { mutableLongStateOf(-1L) }
     var width by remember { mutableIntStateOf(1) }
     val minimumDistance = with(LocalDensity.current) { 0.5.dp.toPx() }
     val paperDensity = LocalDensity.current.density
@@ -102,7 +105,6 @@ internal fun Paper(
     var shapePreview by remember { mutableStateOf<List<InkPoint>?>(null) }
     val rub = remember { EraserGesture() }
     val rubAudioInput = remember { EraserAudioInput() }
-    val rubStep = RubStepDp * paperDensity / width
     var rubVersion by remember { mutableIntStateOf(0) }
     val brush = remember { InkBrush() }
     val cache = remember { InkCache(brush) }
@@ -123,24 +125,32 @@ internal fun Paper(
             xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
         }
     }
-    val disallow = remember { RequestDisallowInterceptTouchEvent() }
+    var nativePen by remember { mutableStateOf(false) }
+    var nativeCancel by remember { mutableStateOf(false) }
+    val ready by rememberUpdatedState(enabled)
+    val eraseSelected by rememberUpdatedState(eraserSelected)
+    val commitStroke by rememberUpdatedState(onStroke)
+    val commitErase by rememberUpdatedState(onErase)
+    val activate by rememberUpdatedState(onActivate)
+    val stylusContact by rememberUpdatedState(onStylusContact)
+    val eraserMove by rememberUpdatedState(onRubMotion)
+    val eraserEnd by rememberUpdatedState(onRubEnd)
+    val currentWeight by rememberUpdatedState(weight)
+    val currentKind by rememberUpdatedState(kind)
+    val currentColor by rememberUpdatedState(inkColor)
+    val currentIntensity by rememberUpdatedState(highlighterIntensity)
 
     LaunchedEffect(holdAnchor, pointer) {
-        if (holdAnchor == null || pointer == -1) return@LaunchedEffect
+        if (holdAnchor == null || pointer == -1L) return@LaunchedEffect
         delay(420)
-        if (!erasing && pointer != -1 && shapePreview == null) {
+        if (!erasing && pointer != -1L && shapePreview == null) {
             shapePreview = quickShape(active.toList(), paperDensity / width)
         }
     }
 
-    fun append(event: MotionEvent, index: Int, history: Int? = null, terminal: Boolean = false) {
-        val x = history?.let { event.getHistoricalX(index, it) } ?: event.getX(index)
-        val y = history?.let { event.getHistoricalY(index, it) } ?: event.getY(index)
-        val time = history?.let(event::getHistoricalEventTime) ?: event.eventTime
-        val pressure = if (event.getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS) {
-            (history?.let { event.getHistoricalPressure(index, it) }
-                ?: event.getPressure(index)).coerceIn(0f, 1f)
-        } else 0.58f
+    fun append(position: Offset, time: Long, pressure: Float, terminal: Boolean = false) {
+        val x = position.x
+        val y = position.y
         val previous = active.lastOrNull()
         val nextPressure = if (terminal && pressure == 0f) previous?.pressure ?: pressure else pressure
         if (!terminal && previous != null && time - previous.time in 0..8 &&
@@ -159,7 +169,7 @@ internal fun Paper(
                 holdAnchor = position
             }
         }
-        if (erasing && rub.add(Offset(point.x, point.y), rubStep)) rubVersion++
+        if (erasing && rub.add(Offset(point.x, point.y), RubStepDp * paperDensity / width)) rubVersion++
     }
 
     Canvas(
@@ -174,89 +184,84 @@ internal fun Paper(
                     holdAnchor = null
                     rub.clear()
                     if (erasing) onRubEnd()
-                    if (pointer != -1) onStylusContact(false)
-                    pointer = -1
+                    if (pointer != -1L) onStylusContact(false)
+                    pointer = -1L
                     width = newWidth
                 }
             }
             .semantics { contentDescription = source?.title ?: "Área de escrita à mão" }
-            .pointerInteropFilter(disallow) { event ->
-                val index = event.actionIndex
-                val acceptsInk = event.isPen(index)
-                if (event.actionMasked == MotionEvent.ACTION_DOWN &&
-                    (!enabled || !acceptsInk)
-                ) return@pointerInteropFilter false
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                        if (pointer == -1 && acceptsInk) {
-                            onStylusContact(true)
-                            onActivate()
-                            active.clear()
-                            shapePreview = null
-                            holdAnchor = null
-                            rub.clear()
-                            erasing = eraserSelected || event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
-                            pointer = event.getPointerId(index)
-                            append(event, index)
-                            if (erasing) {
-                                val start = active.first()
-                                rubAudioInput.begin(start.x * width / paperDensity,
-                                    start.y * width / paperDensity, start.time)
-                            }
-                            disallow(true)
-                        }
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val current = event.findPointerIndex(pointer)
-                        if (current >= 0 && shapePreview == null) {
-                            repeat(event.historySize) { append(event, current, it) }
-                            append(event, current)
-                            if (erasing) {
-                                val point = active.last()
-                                rubAudioInput.move(point.x * width / paperDensity,
-                                    point.y * width / paperDensity, point.time)?.let {
-                                    onRubMotion(it.dx, it.dy, it.elapsedMs)
+            .motionEventSpy { event ->
+                nativePen = event.pointerCount == 1 && event.isPen(0)
+                nativeCancel = event.actionMasked == MotionEvent.ACTION_CANCEL ||
+                    event.flags and MotionEvent.FLAG_CANCELED != 0
+            }
+            .pointerInput(Unit) {
+                try {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            if (pointer == -1L && ready) {
+                                val pen = event.changes.firstOrNull {
+                                    it.pressed && !it.previousPressed &&
+                                        (it.type == PointerType.Stylus || it.type == PointerType.Eraser || nativePen)
+                                }
+                                if (pen != null) {
+                                    active.clear()
+                                    shapePreview = null
+                                    holdAnchor = null
+                                    rub.clear()
+                                    erasing = eraseSelected || pen.type == PointerType.Eraser
+                                    pointer = pen.id.value
+                                    activate()
+                                    stylusContact(true)
+                                    if (erasing) rubAudioInput.begin(pen.position.x / paperDensity,
+                                        pen.position.y / paperDensity, pen.uptimeMillis)
                                 }
                             }
-                        }
-                        true
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                        if (event.getPointerId(index) == pointer) {
-                            if (event.flags and MotionEvent.FLAG_CANCELED == 0) {
-                                append(event, index, terminal = true)
-                                val points = active.toList()
-                                if (erasing) {
-                                    if (rub.stamps.isNotEmpty()) onErase(rub.stamps.toList(), eraserRadius / width, paperDensity / width)
-                                } else {
+                            val pen = event.changes.firstOrNull { it.id.value == pointer } ?: continue
+                            event.changes.forEach { it.consume() }
+                            if (pen.pressed) {
+                                if (shapePreview == null) {
+                                    pen.historical.forEach { append(it.position, it.uptimeMillis, pen.pressure) }
+                                    append(pen.position, pen.uptimeMillis, pen.pressure)
+                                    if (erasing) rubAudioInput.move(pen.position.x / paperDensity,
+                                        pen.position.y / paperDensity, pen.uptimeMillis)?.let {
+                                        eraserMove(it.dx, it.dy, it.elapsedMs)
+                                    }
+                                }
+                            } else {
+                                if (!nativeCancel) {
+                                    append(pen.position, pen.uptimeMillis, pen.pressure, terminal = true)
                                     val geometry = shapePreview
-                                    onStroke(PenStroke(geometry ?: points, weight, kind, inkColor,
-                                        smoothing = if (geometry == null) 1f else 0f, intensity = highlighterIntensity,
-                                        markedAt = if (kind == BrushKind.HIGHLIGHTER) System.currentTimeMillis() else 0L))
+                                    if (erasing) {
+                                        if (rub.stamps.isNotEmpty())
+                                            commitErase(rub.stamps.toList(), eraserRadius / width, paperDensity / width)
+                                    } else if (active.isNotEmpty()) {
+                                        commitStroke(PenStroke(geometry ?: active.toList(), currentWeight, currentKind, currentColor,
+                                            smoothing = if (geometry == null) 1f else 0f, intensity = currentIntensity,
+                                            markedAt = if (currentKind == BrushKind.HIGHLIGHTER) System.currentTimeMillis() else 0L))
+                                    }
                                 }
+                                active.clear()
+                                shapePreview = null
+                                holdAnchor = null
+                                rub.clear()
+                                if (erasing) eraserEnd()
+                                pointer = -1L
+                                stylusContact(false)
                             }
-                            active.clear()
-                            rub.clear()
-                            if (erasing) onRubEnd()
-                            pointer = -1
-                            onStylusContact(false)
-                            disallow(false)
                         }
-                        true
                     }
-                    MotionEvent.ACTION_CANCEL -> {
+                } finally {
+                    if (pointer != -1L) {
                         active.clear()
-                        shapePreview = null
-                        holdAnchor = null
                         rub.clear()
-                        if (erasing) onRubEnd()
-                        pointer = -1
-                        onStylusContact(false)
-                        disallow(false)
-                        true
+                        holdAnchor = null
+                        shapePreview = null
+                        if (erasing) eraserEnd()
+                        pointer = -1L
+                        stylusContact(false)
                     }
-                    else -> true
                 }
             }
     ) {
@@ -309,7 +314,7 @@ internal fun Paper(
     }
 }
 
-private fun MotionEvent.isPen(index: Int): Boolean {
+internal fun MotionEvent.isPen(index: Int): Boolean {
     val type = getToolType(index)
     if (type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER) return true
     val stylus = android.view.InputDevice.SOURCE_STYLUS

@@ -79,6 +79,7 @@ internal fun AppearanceDialog(
     eraserSoundEnabled: Boolean, onEraserSoundChange: (Boolean) -> Unit, pageCurlEnabled: Boolean, onPageCurlChange: (Boolean) -> Unit,
     onUpdates: () -> Unit, onDismiss: () -> Unit
 ) {
+    var penTest by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Configurações") },
@@ -89,6 +90,7 @@ internal fun AppearanceDialog(
                     Switch(checked = ambientEnabled, onCheckedChange = onAmbientChange)
                 }
                 AmbientCredits()
+                TextButton(onClick = { penTest = true }) { Text("Diagnosticar caneta") }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Som de página", Modifier.weight(1f))
                     Switch(checked = soundEnabled, onCheckedChange = onSoundChange)
@@ -121,6 +123,7 @@ internal fun AppearanceDialog(
             }
         }
     )
+    if (penTest) PenDiagnosticDialog { penTest = false }
 }
 
 @Composable
