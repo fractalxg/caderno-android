@@ -14,6 +14,11 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
+internal fun android.content.Context.stickersVisible(): Boolean {
+    val preferences = getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE)
+    return preferences.getBoolean("stickers_visible", preferences.getBoolean("stickers_animated", true))
+}
+
 internal fun decodeSource(file: String, maxEdge: Int): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file, bounds)
@@ -51,7 +56,6 @@ internal class SourceLayer {
             frame
         }
         if (!decorate || frames.isEmpty()) return
-
 
         val random = Random(parts.first().file.hashCode())
         val occupied = frames.toMutableList()

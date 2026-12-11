@@ -78,7 +78,7 @@ internal fun AppearanceDialog(
     selected: AppPalette, onSelect: (AppPalette) -> Unit, soundEnabled: Boolean,
     onSoundChange: (Boolean) -> Unit,
     musicEnabled: Boolean, onMusicChange: (Boolean) -> Unit,
-    stickersAnimated: Boolean, onStickersAnimationChange: (Boolean) -> Unit,
+    showStickers: Boolean, onStickerVisibilityChange: (Boolean) -> Unit,
     eraserSoundEnabled: Boolean, onEraserSoundChange: (Boolean) -> Unit, pageCurlEnabled: Boolean, onPageCurlChange: (Boolean) -> Unit,
     onUpdates: () -> Unit, onDismiss: () -> Unit
 ) {
@@ -104,8 +104,8 @@ internal fun AppearanceDialog(
                     Switch(checked = pageCurlEnabled, onCheckedChange = onPageCurlChange)
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Animação dos adesivos", Modifier.weight(1f))
-                    Switch(checked = stickersAnimated, onCheckedChange = onStickersAnimationChange)
+                    Text("Adesivos e fitas", Modifier.weight(1f))
+                    Switch(checked = showStickers, onCheckedChange = onStickerVisibilityChange)
                 }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

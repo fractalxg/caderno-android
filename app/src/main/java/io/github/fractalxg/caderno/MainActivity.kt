@@ -141,13 +141,13 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(BrushKind.entries.map { preferences.getInt("ink_" + it.name, it.defaultColor) })
             }
             var markerIntensity by remember { mutableFloatStateOf(preferences.getFloat("marker_intensity", 0.37f)) }
-            var stickersAnimated by remember { mutableStateOf(preferences.getBoolean("stickers_animated", true)) }
+            var showStickers by remember { mutableStateOf(applicationContext.stickersVisible()) }
             var pageCurlEnabled by remember { mutableStateOf(preferences.getBoolean("page_curl", true)) }
             val scheme = remember(palette) { palette.colors() }
             MaterialTheme(colorScheme = scheme) {
                 val updates = rememberCadernoUpdates(updateRequest)
                 Surface(Modifier.fillMaxSize(), color = scheme.background) {
-                    Notebook(store, { paletteOpen = true }, colors, updates, pageCurlEnabled, stickersAnimated, markerIntensity, { intensity ->
+                    Notebook(store, { paletteOpen = true }, colors, updates, pageCurlEnabled, showStickers, markerIntensity, { intensity ->
                         markerIntensity = intensity
                         preferences.edit().putFloat("marker_intensity", intensity).apply()
                     },
@@ -161,9 +161,9 @@ class MainActivity : ComponentActivity() {
                     AppearanceDialog(palette, onSelect = {
                         palette = it
                         preferences.edit().putString("palette", it.name).apply()
-                    }, stickersAnimated = stickersAnimated, onStickersAnimationChange = {
-                        stickersAnimated = it
-                        preferences.edit().putBoolean("stickers_animated", it).apply()
+                    }, showStickers = showStickers, onStickerVisibilityChange = {
+                        showStickers = it
+                        preferences.edit().putBoolean("stickers_visible", it).apply()
                     }, musicEnabled = musicEnabled, onMusicChange = {
                         musicEnabled = it
                         preferences.edit().putBoolean("palette_music", it).apply()
@@ -188,7 +188,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Notebook(
-    store: NoteStore, onAppearance: () -> Unit, colors: List<Int>, updates: UpdateControls, pageCurlEnabled: Boolean, stickersAnimated: Boolean, markerIntensity: Float,
+    store: NoteStore, onAppearance: () -> Unit, colors: List<Int>, updates: UpdateControls, pageCurlEnabled: Boolean, showStickers: Boolean, markerIntensity: Float,
     onIntensityChange: (Float) -> Unit, pageSound: PageTurnSound?,
     eraserSound: EraserMotionSound?, onColor: (BrushKind, Int) -> Unit
 ) {
@@ -288,7 +288,7 @@ private fun Notebook(
                     }
                 }, onAppearance = onAppearance, colors = colors, onColor = onColor, pageSound = pageSound,
                     markerIntensity = markerIntensity, onIntensityChange = onIntensityChange, pageCurlEnabled = pageCurlEnabled,
-                    stickersAnimated = stickersAnimated,
+                    showStickers = showStickers,
                     eraserSound = eraserSound, openSourcesInitially = importOnOpen,
                     onInitialSourceHandled = { importOnOpen = false },
                     back = { selected = null }, delete = {
@@ -551,7 +551,7 @@ private fun PageTurnButton(label: String, enabled: Boolean, onTurn: () -> Unit) 
 private fun NoteEditor(
     note: Note, modifier: Modifier, landscape: Boolean, initialPage: Int, update: ((Note) -> Note) -> Unit, onAppearance: () -> Unit,
     colors: List<Int>, onColor: (BrushKind, Int) -> Unit, pageSound: PageTurnSound?, eraserSound: EraserMotionSound?,
-    markerIntensity: Float, onIntensityChange: (Float) -> Unit, pageCurlEnabled: Boolean, stickersAnimated: Boolean,
+    markerIntensity: Float, onIntensityChange: (Float) -> Unit, pageCurlEnabled: Boolean, showStickers: Boolean,
     openSourcesInitially: Boolean, onInitialSourceHandled: () -> Unit, back: () -> Unit, delete: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -852,7 +852,8 @@ private fun NoteEditor(
                                 paperType = pagePaper.type,
                                 noteId = note.id,
                                 source = note.sources[index],
-                                animateStickers = stickersAnimated && note.sources[index]?.parts().orEmpty()
+                                showStickers = showStickers,
+                                animateStickers = showStickers && note.sources[index]?.parts().orEmpty()
                                     .any { it.file in stickerFiles },
                                 spacing = pagePaper.spacing.forType(pagePaper.type),
                                 strokes = note.pages.getOrNull(index).orEmpty(),
@@ -891,7 +892,7 @@ private fun NoteEditor(
                         Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.18f), Color.Transparent))))
                 }
                 if (pageCurlEnabled) {
-                    PageCurlOverlay(note, pager, paperSize, screenDensity, touch, scriptedCurl, perSpread, Modifier.matchParentSize())
+                    PageCurlOverlay(note, pager, paperSize, screenDensity, touch, scriptedCurl, perSpread, showStickers, Modifier.matchParentSize())
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -949,7 +950,7 @@ private fun NoteEditor(
         stagedSources = imported.takeIf { it.isNotEmpty() }?.let { ArrayList(it) }
     }
     stagedSources?.let { incoming ->
-        SourceLayoutDialog(note, layoutPage, incoming, onApply = { placements ->
+        SourceLayoutDialog(note, layoutPage, incoming, showStickers, onApply = { placements ->
             val page = layoutPage
             update { it.withSourceLayout(page, placements) }
             stickerFiles = incoming.mapTo(mutableSetOf(), PageSource::file)

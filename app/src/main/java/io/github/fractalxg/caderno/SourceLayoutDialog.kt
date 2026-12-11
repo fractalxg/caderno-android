@@ -27,7 +27,8 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun SourceLayoutDialog(
-    note: Note, page: Int, incoming: List<PageSource>, onApply: (List<PageSource>) -> Unit,
+    note: Note, page: Int, incoming: List<PageSource>, showStickers: Boolean,
+    onApply: (List<PageSource>) -> Unit,
     onNewPages: () -> Unit, onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -81,7 +82,7 @@ internal fun SourceLayoutDialog(
                             val native = canvas.nativeCanvas
                             native.drawPath(paperGuidePath(paper.type, paper.spacing.forType(paper.type),
                                 size.width, size.height, size.width, density), paperGuidePaint(paper.type))
-                            layer.draw(native, placements, images, size.width, size.height)
+                            layer.draw(native, placements, images, size.width, size.height, decorate = showStickers)
                             note.pages.getOrNull(page).orEmpty().forEach { stroke ->
                                 if (stroke.kind != BrushKind.HIGHLIGHTER) brush.drawStroke(native, stroke, size.width, density)
                             }

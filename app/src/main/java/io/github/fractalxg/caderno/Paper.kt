@@ -77,6 +77,7 @@ internal fun Paper(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     onActivate: () -> Unit = {},
+    showStickers: Boolean = true,
     animateStickers: Boolean = false
 ) {
     val shape = RoundedCornerShape(PaperCornerRadius)
@@ -266,7 +267,7 @@ internal fun Paper(
         val pixelSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
         drawIntoCanvas { canvas ->
             sourceLayer.draw(canvas.nativeCanvas, placements, backgrounds, size.width, size.height,
-                settle = stickerProgress.value)
+                decorate = showStickers, settle = stickerProgress.value)
         }
         val image = cache.update(regularStrokes, pixelSize, density)
         val marked = highlights.update(markerStrokes, pixelSize, density)

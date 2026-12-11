@@ -99,25 +99,26 @@ internal suspend fun renderCurlPages(
 
 private data class CurlSheet(val strokes: List<PenStroke>, val source: PageSource?, val paper: PagePaper)
 
-private data class CurlTextureKey(val sheets: List<CurlSheet>, val viewport: IntSize, val density: Float)
+private data class CurlTextureKey(val sheets: List<CurlSheet>, val viewport: IntSize, val density: Float,
+                                 val showStickers: Boolean)
 
 private data class CachedCurlPage(val key: CurlTextureKey, val texture: Bitmap)
 
 @Composable
 internal fun PageCurlOverlay(
     note: Note, pager: PagerState, viewport: IntSize, density: Float, touch: PageCurlTouch,
-    scripted: ScriptedCurl?, perSpread: Int, modifier: Modifier = Modifier
+    scripted: ScriptedCurl?, perSpread: Int, showStickers: Boolean, modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val current = pager.settledPage
-    val keys = remember(current, note.pages, note.sources, note.pagePapers, note.paperType, note.paperSpacing, viewport, density, perSpread) {
+    val keys = remember(current, note.pages, note.sources, note.pagePapers, note.paperType, note.paperSpacing, viewport, density, perSpread, showStickers) {
         if (viewport.width < 1 || viewport.height < 1) emptyMap()
         else ((current - 1).coerceAtLeast(0)..(current + 1).coerceAtMost(pager.pageCount - 1)).associateWith { spread ->
             val sheets = List(perSpread) { slot ->
                 val index = spread * perSpread + slot
                 CurlSheet(note.pages.getOrNull(index).orEmpty(), note.sources[index], note.paperFor(index))
             }
-            CurlTextureKey(sheets, viewport, density)
+            CurlTextureKey(sheets, viewport, density, showStickers)
         }
     }
     val textures by produceState<Map<Int, CachedCurlPage>>(emptyMap(), keys) {
