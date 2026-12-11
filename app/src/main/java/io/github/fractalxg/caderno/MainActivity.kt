@@ -816,11 +816,11 @@ private fun NoteEditor(
             val sheet = Modifier.fillMaxWidth().aspectRatio(pageAspect).clip(RoundedCornerShape(20.dp))
                 .background(cover).padding(horizontal = 5.dp, vertical = 4.dp).clipToBounds()
                 .bringIntoViewRequester(bringPaperIntoView).onSizeChanged { paperSize = it }
-                .pageSoundOnTouch(pager, pageSound, perSpread)
+                .pageSoundOnTouch(pager, pageSound)
             Box(if (pageCurlEnabled) sheet.observeCurlTouch(touch) else sheet) {
                 HorizontalPager(
                     state = pager,
-                    modifier = Modifier.matchParentSize().edgePageSwipes(perSpread),
+                    modifier = Modifier.matchParentSize(),
                     userScrollEnabled = !navigating && !stylusDown,
                     flingBehavior = if (landscape && pageCurlEnabled) {
                         PagerDefaults.flingBehavior(
@@ -1095,13 +1095,12 @@ private data class TurnPosition(
     val page: Int, val offset: Float, val scrolling: Boolean, val settledPage: Int, val dragging: Boolean,
     val programmatic: Boolean
 )
-private fun Modifier.pageSoundOnTouch(pager: PagerState, sound: PageTurnSound?, perSpread: Int): Modifier {
+private fun Modifier.pageSoundOnTouch(pager: PagerState, sound: PageTurnSound?): Modifier {
     if (sound == null) return this
-    return pointerInput(pager, sound, perSpread) {
+    return pointerInput(pager, sound) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            if (down.type != PointerType.Touch || pager.isScrollInProgress ||
-                !isPageSwipeEdge(down.position.x, size.width / perSpread.toFloat(), PageSwipeEdge.toPx())) {
+            if (down.type != PointerType.Touch || pager.isScrollInProgress) {
                 return@awaitEachGesture
             }
             val originPage = pager.settledPage
