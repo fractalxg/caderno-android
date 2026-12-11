@@ -100,10 +100,11 @@ internal fun renderNotePage(
     val density = densityOverride ?: width / 680f
     val paper = note.paperFor(index)
     val strokes = note.pages.getOrNull(index).orEmpty()
-    val source = note.sources[index]
-    val background = source?.let {
-        checkNotNull(BitmapFactory.decodeFile(File(sourceDirectory(context, note.id), it.file).path))
-    }
+    val placements = note.sources[index]?.parts().orEmpty()
+    val folder = sourceDirectory(context, note.id)
+    val backgrounds = placements.distinctBy(PageSource::file).mapNotNull { source ->
+        decodeSource(File(folder, source.file).path, previewPixels ?: 1440)?.let { source.file to it }
+    }.toMap()
     try {
         val aspect = pageAspectOverride ?: PaperAspectRatio
         val height = (width / aspect).roundToInt()
@@ -121,11 +122,7 @@ internal fun renderNotePage(
                 width, height.toFloat(), width, density)
             canvas.drawPath(guides, paperGuidePaint(paper.type))
         }
-        if (source != null && background != null) {
-            val frame = sourceFrame(source, background.width.toFloat() / background.height, height / width)
-            canvas.drawBitmap(background, null, RectF(frame.left * width, frame.top * width,
-                (frame.left + frame.width) * width, (frame.top + frame.height) * width), Paint(Paint.FILTER_BITMAP_FLAG))
-        }
+        SourceLayer().draw(canvas, placements, backgrounds, width, height.toFloat(), decorate = !contentOnly)
         val (markers, writing) = strokes.partition { it.kind == BrushKind.HIGHLIGHTER }
         if (!contentOnly && markers.isNotEmpty()) {
             val layer = canvas.saveLayer(region, null)
@@ -135,6 +132,6 @@ internal fun renderNotePage(
         writing.forEach { brush.drawStroke(canvas, it, width, density) }
         return bitmap
     } finally {
-        background?.recycle()
+        backgrounds.values.forEach(Bitmap::recycle)
     }
 }

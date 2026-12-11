@@ -27,8 +27,12 @@ import kotlinx.coroutines.withContext
 
 internal data class PageSource(
     val file: String, val title: String, val aspect: Float? = null, val fixedPaper: Boolean = false,
-    val layoutScale: Float = 1f
-) {
+    val layoutScale: Float = 1f,
+    val position: SourcePosition? = null,
+    val additional: List<PageSource> = emptyList()
+) : java.io.Serializable {
+    fun parts(): List<PageSource> = listOf(copy(additional = emptyList())) + additional
+
     val displayTitle: String
         get() {
             val extension = title.substringBefore(" · ").substringAfterLast('.', "").lowercase()

@@ -68,6 +68,12 @@ internal data class Note(
         return copy(pages = newPages, sources = newSources)
     }
 
+    fun withSourceLayout(index: Int, placements: List<PageSource>): Note {
+        require(index >= 0 && placements.size <= maxSourcesPerPage)
+        val source = stackSources(placements) ?: return this
+        return copy(pages = pagesThrough(index), sources = sources + (index to source))
+    }
+
     fun withoutPages(indices: Set<Int>): Note {
         val keptPages = mutableListOf<List<PenStroke>>()
         val keptSources = mutableMapOf<Int, PageSource>()
@@ -147,13 +153,7 @@ internal class NoteStore(context: Context) {
             for (key in entries.keys()) {
                 val index = key.toIntOrNull() ?: continue
                 val source = entries.optJSONObject(key) ?: continue
-                val file = source.optString("file")
-                if (index in pages.indices && sourceFileName.matches(file)) {
-                    sources[index] = PageSource(file, source.optString("title", "Fonte importada"),
-                        source.optDouble("aspect").toFloat().takeIf { it.isFinite() && it > 0f },
-                        fixedPaper = source.optBoolean("fixedPaper"),
-                        layoutScale = source.optDouble("layoutScale", 1.0).toFloat().takeIf { it > 0f && it <= 1f } ?: 1f)
-                }
+                if (index in pages.indices) readSource(source)?.let { sources[index] = it }
             }
         }
         val normalizedPages = if (note.optBoolean("uniformPaper")) pages else pages.toMutableList().apply {
@@ -202,7 +202,7 @@ internal class NoteStore(context: Context) {
         val original = sourceDirectory(appContext, note.id)
         val target = sourceDirectory(appContext, duplicate.id)
         try {
-            for (file in note.sources.values.map(PageSource::file).distinct()) {
+            for (file in note.sources.values.flatMap(PageSource::parts).map(PageSource::file).distinct()) {
                 File(original, file).copyTo(File(target, file))
             }
             save(duplicate)
@@ -244,7 +244,7 @@ internal class NoteStore(context: Context) {
                     } else {
                         if (noteIdPattern.matches(id)) {
                             val previous = preferences.getString(id, null)?.let(::storedSourceNames).orEmpty()
-                            val remaining = (note.sources.values + note.deletedPages.mapNotNull { it.source }).mapTo(mutableSetOf(), PageSource::file)
+                            val remaining = (note.sources.values + note.deletedPages.mapNotNull { it.source }).flatMap(PageSource::parts).mapTo(mutableSetOf(), PageSource::file)
                             val deleted = previous - remaining
                             if (deleted.isNotEmpty()) removed[id] = deleted
                         }
@@ -307,17 +307,33 @@ private fun encodeStrokes(page: List<PenStroke>): JSONArray {
     return strokes
 }
 
-private fun readSource(source: JSONObject): PageSource? {
+private fun readSource(source: JSONObject): PageSource? = readSource(source, true)
+
+private fun readSource(source: JSONObject, readAdditional: Boolean): PageSource? {
     val file = source.optString("file").takeIf(sourceFileName::matches) ?: return null
     return PageSource(file, source.optString("title", "Fonte importada"),
         source.optDouble("aspect").toFloat().takeIf { it.isFinite() && it > 0f },
         source.optBoolean("fixedPaper"),
-        source.optDouble("layoutScale", 1.0).toFloat().takeIf { it > 0f && it <= 1f } ?: 1f)
+        source.optDouble("layoutScale", 1.0).toFloat().takeIf { it > 0f && it <= 1f } ?: 1f,
+        source.optJSONObject("position")?.let { position ->
+            fun coordinate(key: String) = position.optDouble(key, 0.5).toFloat()
+                .takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f
+            SourcePosition(coordinate("x"), coordinate("y"))
+        },
+        if (!readAdditional) emptyList() else source.optJSONArray("additional")?.let { items ->
+            (0 until minOf(items.length(), maxSourcesPerPage - 1)).mapNotNull {
+                items.optJSONObject(it)?.let { child -> readSource(child, false) }
+            }
+        }.orEmpty())
 }
 
-private fun encodeSource(source: PageSource) = JSONObject().put("file", source.file)
+private fun encodeSource(source: PageSource): JSONObject = JSONObject().put("file", source.file)
     .put("title", source.title).put("aspect", source.aspect?.toDouble())
     .put("fixedPaper", source.fixedPaper).put("layoutScale", source.layoutScale.toDouble())
+    .put("position", source.position?.let { JSONObject().put("x", it.horizontal.toDouble()).put("y", it.vertical.toDouble()) })
+    .put("additional", if (source.additional.isEmpty()) null else JSONArray().apply {
+        source.additional.forEach { put(encodeSource(it.copy(additional = emptyList()))) }
+    })
 
 private fun encode(note: Note): String {
     val pages = JSONArray()
@@ -352,11 +368,11 @@ private fun storedSourceNames(raw: String): Set<String> = runCatching {
     val note = JSONObject(raw)
     buildSet {
         note.optJSONObject("sources")?.let { sources ->
-            for (key in sources.keys()) sources.optJSONObject(key)?.let(::readSource)?.let { add(it.file) }
+            for (key in sources.keys()) sources.optJSONObject(key)?.let(::readSource)?.let { source -> source.parts().forEach { add(it.file) } }
         }
         note.optJSONArray("deletedPages")?.let { pages ->
             for (index in 0 until pages.length()) {
-                pages.optJSONObject(index)?.optJSONObject("source")?.let(::readSource)?.let { add(it.file) }
+                pages.optJSONObject(index)?.optJSONObject("source")?.let(::readSource)?.let { source -> source.parts().forEach { add(it.file) } }
             }
         }
     }

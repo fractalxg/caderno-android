@@ -2,6 +2,7 @@ package io.github.fractalxg.caderno
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SourcePageTest {
@@ -66,5 +67,27 @@ class SourcePageTest {
         val stroke = PenStroke(listOf(InkPoint(0.2f, 1.3f, 0L, 0.5f)), 2f)
         assertEquals(1f / 1.335f, fittedPageAspect(0.9f, listOf(stroke)), 0.001f)
         assertEquals(PaperAspectRatio, fittedPageAspect(null, emptyList()), 0f)
+    }
+
+    @Test
+    fun multipleSourcesStayWithTheSameSheetAfterRestoringFromTrash() {
+        val placements = sourceLayout(listOf(image), listOf(pdf))
+        val note = Note().withSourceLayout(0, placements)
+        assertEquals(1, note.filledPageCount)
+        assertEquals(placements, note.sources.getValue(0).parts())
+        val trashed = note.trashPages(setOf(0), 123L)
+        val restored = trashed.restorePage(trashed.deletedPages.single().id)
+        assertEquals(placements, restored.sources.getValue(0).parts())
+    }
+
+    @Test
+    fun maximumResizeKeepsWideAndTallSourcesInsideThePage() {
+        val height = 1f / PaperAspectRatio
+        for (aspect in listOf(0.18f, 1f, 6f)) {
+            val source = image.copy(aspect = aspect, fixedPaper = true, position = SourcePosition(1f, 1f))
+            val frame = sourceFrame(source, aspect, height)
+            assertTrue(frame.left >= 0f && frame.top >= 0f)
+            assertTrue(frame.left + frame.width <= 1f && frame.top + frame.height <= height)
+        }
     }
 }

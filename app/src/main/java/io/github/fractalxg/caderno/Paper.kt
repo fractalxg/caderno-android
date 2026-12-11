@@ -76,17 +76,28 @@ internal fun Paper(
     onRubEnd: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    onActivate: () -> Unit = {}
+    onActivate: () -> Unit = {},
+    animateStickers: Boolean = false
 ) {
     val shape = RoundedCornerShape(PaperCornerRadius)
     val context = LocalContext.current
-    val background by produceState<ImageBitmap?>(null, source, noteId) {
-        value = null
-        if (source != null) {
-            value = withContext(Dispatchers.IO) {
-                BitmapFactory.decodeFile(File(sourceDirectory(context, noteId), source.file).path)?.asImageBitmap()
-            }
+    val placements = remember(source) { source?.parts().orEmpty() }
+    val sourceFiles = remember(placements) { placements.map(PageSource::file).distinct() }
+    val sourceLayer = remember { SourceLayer() }
+    val backgrounds by produceState<Map<String, Bitmap>>(emptyMap(), sourceFiles, noteId) {
+        value = withContext(Dispatchers.IO) {
+            val folder = sourceDirectory(context, noteId)
+            sourceFiles.mapNotNull { file -> decodeSource(File(folder, file).path,
+                if (sourceFiles.size > 1) 850 else 1550)?.let { file to it } }.toMap()
         }
+    }
+    val stickerProgress = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(animateStickers, sourceFiles, backgrounds.keys) {
+        if (animateStickers && sourceFiles.isNotEmpty() && backgrounds.keys.containsAll(sourceFiles)) {
+            stickerProgress.snapTo(0f)
+            stickerProgress.animateTo(1f, androidx.compose.animation.core.tween(850,
+                easing = androidx.compose.animation.core.FastOutSlowInEasing))
+        } else stickerProgress.snapTo(1f)
     }
     val active = remember { mutableStateListOf<InkPoint>() }
     var erasing by remember { mutableStateOf(false) }
@@ -253,14 +264,9 @@ internal fun Paper(
             }
     ) {
         val pixelSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
-        if (source != null) background?.let { page ->
-            if (size.width > 0 && size.height > 0) {
-                val frame = sourceFrame(source, page.width.toFloat() / page.height, size.height / size.width)
-                val offset = IntOffset((frame.left * size.width).roundToInt(), (frame.top * size.width).roundToInt())
-                val fitted = IntSize((frame.width * size.width).roundToInt().coerceAtLeast(1),
-                    (frame.height * size.width).roundToInt().coerceAtLeast(1))
-                drawImage(page, dstOffset = offset, dstSize = fitted, filterQuality = FilterQuality.High)
-            }
+        drawIntoCanvas { canvas ->
+            sourceLayer.draw(canvas.nativeCanvas, placements, backgrounds, size.width, size.height,
+                settle = stickerProgress.value)
         }
         val image = cache.update(regularStrokes, pixelSize, density)
         val marked = highlights.update(markerStrokes, pixelSize, density)
