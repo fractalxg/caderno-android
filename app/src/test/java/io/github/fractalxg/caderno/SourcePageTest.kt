@@ -90,4 +90,27 @@ class SourcePageTest {
             assertTrue(frame.left + frame.width <= 1f && frame.top + frame.height <= height)
         }
     }
+
+    @Test
+    fun rotatingAndDraggingAtMaximumSizeKeepsEveryCornerInsideTheSheet() {
+        val height = 1f / PaperAspectRatio
+        for (aspect in listOf(0.24f, 1f, 5.5f)) {
+            for (degrees in listOf(-169f, -92f, -29f, 29f, 87f, 160f)) {
+                val transformed = placeSource(image, aspect, height,
+                    androidx.compose.ui.geometry.Offset(3f, -2f), 3f, degrees)
+                assertTrue(sourceFrame(transformed, aspect, height).corners(transformed.rotation).all {
+                    it.x in 0.024f..0.976f && it.y in 0.024f..(height - 0.024f)
+                })
+            }
+        }
+    }
+
+    @Test
+    fun removingTheLastSourcePreservesTheHandwrittenPage() {
+        val ink = PenStroke(listOf(InkPoint(0.2f, 0.2f, 0L, 0.5f)), 2f)
+        val note = Note().withSources(listOf(image)).withPage(0, listOf(ink))
+        val updated = note.withSourceLayout(0, emptyList())
+        assertTrue(updated.sources.isEmpty())
+        assertSame(ink, updated.pages.single().single())
+    }
 }

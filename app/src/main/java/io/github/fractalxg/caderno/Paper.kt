@@ -76,9 +76,7 @@ internal fun Paper(
     onRubEnd: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    onActivate: () -> Unit = {},
-    showStickers: Boolean = true,
-    animateStickers: Boolean = false
+    onActivate: () -> Unit = {}
 ) {
     val shape = RoundedCornerShape(PaperCornerRadius)
     val context = LocalContext.current
@@ -91,14 +89,6 @@ internal fun Paper(
             sourceFiles.mapNotNull { file -> decodeSource(File(folder, file).path,
                 if (sourceFiles.size > 1) 850 else 1550)?.let { file to it } }.toMap()
         }
-    }
-    val stickerProgress = remember { androidx.compose.animation.core.Animatable(1f) }
-    LaunchedEffect(animateStickers, sourceFiles, backgrounds.keys) {
-        if (animateStickers && sourceFiles.isNotEmpty() && backgrounds.keys.containsAll(sourceFiles)) {
-            stickerProgress.snapTo(0f)
-            stickerProgress.animateTo(1f, androidx.compose.animation.core.tween(850,
-                easing = androidx.compose.animation.core.FastOutSlowInEasing))
-        } else stickerProgress.snapTo(1f)
     }
     val active = remember { mutableStateListOf<InkPoint>() }
     var erasing by remember { mutableStateOf(false) }
@@ -266,8 +256,7 @@ internal fun Paper(
     ) {
         val pixelSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
         drawIntoCanvas { canvas ->
-            sourceLayer.draw(canvas.nativeCanvas, placements, backgrounds, size.width, size.height,
-                decorate = showStickers, settle = stickerProgress.value)
+            sourceLayer.draw(canvas.nativeCanvas, placements, backgrounds, size.width, size.height)
         }
         val image = cache.update(regularStrokes, pixelSize, density)
         val marked = highlights.update(markerStrokes, pixelSize, density)

@@ -6,7 +6,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 
-internal class PaletteMusic(context: Context) : AutoCloseable {
+internal class AmbientSound(context: Context) : AutoCloseable {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val attributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -16,8 +16,8 @@ internal class PaletteMusic(context: Context) : AutoCloseable {
     private var focused = false
     private var requested = false
     private var foreground = false
-    private var active: AppPalette? = null
-    private val normalVolume = 0.30f
+    private var ocean: Boolean? = null
+    private val normalVolume get() = if (ocean == true) 0.25f else 0.20f
     private val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
         .setAudioAttributes(attributes)
         .setOnAudioFocusChangeListener { event ->
@@ -41,12 +41,12 @@ internal class PaletteMusic(context: Context) : AutoCloseable {
         }.build()
     private val app = context.applicationContext
 
-    fun select(palette: AppPalette?) {
-        if (palette == active) return
-        active = palette
+    fun select(marine: Boolean?) {
+        if (marine == ocean) return
+        ocean = marine
         player?.release()
         player = null
-        if (palette == null) abandonFocus() else start()
+        if (marine == null) abandonFocus() else start()
     }
 
     fun setForeground(value: Boolean) {
@@ -58,14 +58,14 @@ internal class PaletteMusic(context: Context) : AutoCloseable {
     }
 
     private fun start() {
-        val palette = active ?: return
+        val marine = ocean ?: return
         if (!foreground) return
         if (!requested) {
             focused = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
             requested = focused
         }
         if (!focused) return
-        val playback = player ?: MediaPlayer.create(app, palette.musicResource, attributes,
+        val playback = player ?: MediaPlayer.create(app, if (marine) R.raw.ambient_ocean else R.raw.ambient_space, attributes,
             AudioManager.AUDIO_SESSION_ID_GENERATE)?.also {
             it.isLooping = true
             it.setVolume(normalVolume, normalVolume)
@@ -90,25 +90,15 @@ internal class PaletteMusic(context: Context) : AutoCloseable {
     }
 }
 
-private val AppPalette.musicResource: Int get() = when (this) {
-    AppPalette.LAVENDER -> R.raw.theme_lavender
-    AppPalette.COBALT -> R.raw.theme_cobalt
-    AppPalette.PEONY -> R.raw.theme_peony
-    AppPalette.GRAPHITE -> R.raw.theme_graphite
-    AppPalette.APRICOT -> R.raw.theme_apricot
-    AppPalette.OCEAN -> R.raw.theme_ocean
-    AppPalette.FOREST -> R.raw.theme_forest
-    AppPalette.TERRACOTTA -> R.raw.theme_terracotta
-    AppPalette.JUNIPER -> R.raw.theme_juniper
-    AppPalette.HONEY -> R.raw.theme_honey
-    AppPalette.MIDNIGHT -> R.raw.theme_midnight
-    AppPalette.PLUM -> R.raw.theme_plum
-    AppPalette.EMBER -> R.raw.theme_ember
-    AppPalette.ONYX -> R.raw.theme_onyx
-    AppPalette.INDIGO -> R.raw.theme_indigo
-    AppPalette.PINE -> R.raw.theme_pine
-    AppPalette.AUBERGINE -> R.raw.theme_aubergine
-    AppPalette.DEEP_TEAL -> R.raw.theme_deep_teal
-    AppPalette.WINE -> R.raw.theme_wine
-    AppPalette.BRONZE -> R.raw.theme_bronze
+@androidx.compose.runtime.Composable
+internal fun AmbientCredits() {
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    androidx.compose.foundation.layout.Row {
+        androidx.compose.material3.TextButton(onClick = {
+            uri.openUri("https://commons.wikimedia.org/wiki/File:Oceanwavescrushing.ogg")
+        }) { androidx.compose.material3.Text("Mar · Luftrum") }
+        androidx.compose.material3.TextButton(onClick = {
+            uri.openUri("https://space-audio.org/cassini/SKR1/")
+        }) { androidx.compose.material3.Text("Espaço · Cassini RPWS") }
+    }
 }

@@ -246,8 +246,8 @@ internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier =
                 }
                 val z = face.points.first().z
                 if (face.material == Material.COVER && face.points.all { it.z == z }) {
-                    finish?.let { (palette, type) ->
-                        drawCoverPattern(palette, c, 0.77f * scale, type) { at(it.x, it.y) }
+                    finish?.let { (palette, _) ->
+                        drawCoverPattern(palette, cover, 1.12f * scale, contrast = 1.65f) { at(it.x, it.y) }
                     }
                     val inset = Path().apply {
                         val corners = listOf(at(0.09f,0.07f), at(0.91f,0.07f), at(0.91f,0.93f), at(0.09f,0.93f))

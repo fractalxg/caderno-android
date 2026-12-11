@@ -70,7 +70,7 @@ internal data class Note(
 
     fun withSourceLayout(index: Int, placements: List<PageSource>): Note {
         require(index >= 0 && placements.size <= maxSourcesPerPage)
-        val source = stackSources(placements) ?: return this
+        val source = stackSources(placements) ?: return copy(sources = sources - index)
         return copy(pages = pagesThrough(index), sources = sources + (index to source))
     }
 
@@ -324,12 +324,14 @@ private fun readSource(source: JSONObject, readAdditional: Boolean): PageSource?
             (0 until minOf(items.length(), maxSourcesPerPage - 1)).mapNotNull {
                 items.optJSONObject(it)?.let { child -> readSource(child, false) }
             }
-        }.orEmpty())
+        }.orEmpty(),
+        source.optDouble("rotation", 0.0).toFloat().takeIf { it.isFinite() && it in -180f..180f } ?: 0f)
 }
 
 private fun encodeSource(source: PageSource): JSONObject = JSONObject().put("file", source.file)
     .put("title", source.title).put("aspect", source.aspect?.toDouble())
     .put("fixedPaper", source.fixedPaper).put("layoutScale", source.layoutScale.toDouble())
+    .put("rotation", source.rotation.toDouble())
     .put("position", source.position?.let { JSONObject().put("x", it.horizontal.toDouble()).put("y", it.vertical.toDouble()) })
     .put("additional", if (source.additional.isEmpty()) null else JSONArray().apply {
         source.additional.forEach { put(encodeSource(it.copy(additional = emptyList()))) }

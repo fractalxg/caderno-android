@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.luminance
 import kotlin.math.PI
 import kotlin.math.cos
@@ -57,6 +58,41 @@ private val coverPatterns = AppPalette.entries.associateWith { palette ->
             }
         }
     }
+    fun kelp() = buildList {
+        repeat(6) { strand ->
+            val x = 0.17f + strand * 0.13f
+            fun stem(y: Float) = x + 0.029f * sin(y * 13f + strand * 0.75f)
+            add(CoverMark(curve { t -> val y = 0.12f + t * 0.74f; point(stem(y), y) }, 0.33f))
+            repeat(7) { leaf ->
+                val y = 0.24f + leaf * 0.083f
+                val side = if ((leaf + strand) % 2 == 0) 1 else -1
+                add(CoverMark(curve { t ->
+                    val angle = t * PI.toFloat() * 2f
+                    point(stem(y) + side * 0.055f * (1f - cos(angle)),
+                        y - 0.075f * (1f - cos(angle)) / 2f + 0.017f * sin(angle))
+                }, 0.23f, true))
+            }
+        }
+    }
+    fun reef() = buildList {
+        repeat(5) { fan ->
+            val root = 0.19f + fan * 0.154f
+            val bottom = 0.81f + (fan % 2) * 0.057f
+            repeat(8) { branch ->
+                val reach = (branch - 3.5f) * 0.039f
+                val height = 0.30f + (3.5f - kotlin.math.abs(branch - 3.5f)) * 0.075f
+                add(CoverMark(curve { t -> point(root + reach * t * t, bottom - t * height) }, 0.33f))
+                for (twig in 1..4) {
+                    val t = (twig + 1f) / 6f
+                    val x = root + reach * t * t
+                    val y = bottom - t * height
+                    val side = if ((twig + branch) % 2 == 0) 1 else -1
+                    add(CoverMark(listOf(point(x,y), point(x + side * 0.013f,y-0.025f),
+                        point(x + side * 0.033f,y-0.054f)), 0.22f))
+                }
+            }
+        }
+    }
     when (palette) {
         AppPalette.LAVENDER -> waves(10, 0.048f, 7f) + speckles(18)
         AppPalette.COBALT -> listOf(CoverMark(oval(0.5f,0.48f,0.31f,0.28f),0.26f)) +
@@ -85,14 +121,14 @@ private val coverPatterns = AppPalette.entries.associateWith { palette ->
         AppPalette.ONYX -> List(7) { CoverMark(oval(0.52f,0.49f,0.20f + it * 0.017f,0.19f + it * 0.020f),0.17f) } + speckles(13)
         AppPalette.INDIGO -> listOf(CoverMark(oval(0.50f,0.48f,0.16f,0.16f),0.24f)) +
             List(9) { CoverMark(oval(0.50f,0.50f,0.22f + it*0.016f,0.043f + it*0.004f,-0.45f),0.19f) }
-        AppPalette.PINE -> branches(7, true) + waves(4, 0.015f, 5f)
+        AppPalette.PINE -> kelp()
         AppPalette.AUBERGINE -> List(20) { i ->
             val x = 0.15f + (i % 5) * 0.17f
             val y = 0.19f + (i / 5) * 0.19f
             CoverMark(oval(x,y,0.045f + (i%3)*0.006f,0.040f),0.19f)
         }
         AppPalette.DEEP_TEAL -> speckles(68)
-        AppPalette.WINE -> branches(3, false) + waves(6, 0.027f, 10f)
+        AppPalette.WINE -> reef() + speckles(20)
         AppPalette.BRONZE -> waves(10, 0.035f, 13f) + speckles(18, band = true)
     }
 }
@@ -129,6 +165,7 @@ private val finishPatterns = AppPalette.entries.associateWith { palette ->
 }
 
 internal fun DrawScope.drawCoverPattern(palette: AppPalette, base: Color, lineWidth: Float, finish: CoverFinish = CoverFinish.ACCENT,
+                                       contrast: Float = 1f,
                                        project: (Offset) -> Offset) {
     val tone = if (base.luminance() < 0.38f) Color.White else Color(0xFF232039)
     for (mark in finishPatterns.getValue(palette).getValue(finish)) {
@@ -139,10 +176,26 @@ internal fun DrawScope.drawCoverPattern(palette: AppPalette, base: Color, lineWi
         }
         if (mark.filled) {
             path.close()
-            drawPath(path, tone.copy(alpha = mark.strength))
+            drawPath(path, tone.copy(alpha = (mark.strength * contrast).coerceAtMost(0.80f)))
         } else {
-            drawPath(path, tone.copy(alpha = mark.strength),
+            drawPath(path, tone.copy(alpha = (mark.strength * contrast).coerceAtMost(0.80f)),
                 style = androidx.compose.ui.graphics.drawscope.Stroke(lineWidth, cap = StrokeCap.Round))
+        }
+    }
+}
+internal fun DrawScope.drawBindingTexture(palette: AppPalette, cover: Color, side: Float, edge: Float) {
+    for (x in listOf(0f, size.width - side)) {
+        clipRect(x, 0f, x + side, size.height) {
+            drawCoverPattern(palette, cover, side * 0.115f, contrast = 1.6f) { p ->
+                Offset(x + p.x * side, p.y * size.height)
+            }
+        }
+    }
+    for (y in listOf(0f, size.height - edge)) {
+        clipRect(0f, y, size.width, y + edge) {
+            drawCoverPattern(palette, cover, edge * 0.13f, contrast = 1.6f) { p ->
+                Offset(p.x * size.width, y + p.y * edge)
+            }
         }
     }
 }

@@ -100,3 +100,7 @@ O GitHub Actions compila, alinha e assina o APK de produção. A publicação s�
 A assinatura permanente começou na v1.8.1. Caso o Android rejeite a atualização de uma instalação antiga assinada com chave de depuração, preserve as notas antes de remover a instalação. Desinstalar o app apaga os dados locais.
 
 O certificado de produção tem SHA-256 `4d660dd13242a6774aa81d12c87e90a3defce9f9eb9c02d733e2ac95309a2092`.
+### Sons ambientes
+
+- **Mar** — [Oceanwavescrushing](https://commons.wikimedia.org/wiki/File:Oceanwavescrushing.ogg), gravação de campo de Luftrum no fiorde de Kalundborg, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Áudio original, reproduzido em loop com volume reduzido.
+- **Espaço** — [The Eerie Sounds of Saturn's Radio Emissions](https://space-audio.org/cassini/SKR1/), University of Iowa / Cassini Radio and Plasma Wave Science, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). O app suaviza as frequências agudas, adapta a taxa de amostragem e faz uma transição entre o fim e o início do loop.

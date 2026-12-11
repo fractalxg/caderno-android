@@ -77,8 +77,7 @@ internal enum class AppPalette(val title: String, val accent: Color, val tint: C
 internal fun AppearanceDialog(
     selected: AppPalette, onSelect: (AppPalette) -> Unit, soundEnabled: Boolean,
     onSoundChange: (Boolean) -> Unit,
-    musicEnabled: Boolean, onMusicChange: (Boolean) -> Unit,
-    showStickers: Boolean, onStickerVisibilityChange: (Boolean) -> Unit,
+    ambientEnabled: Boolean, onAmbientChange: (Boolean) -> Unit,
     eraserSoundEnabled: Boolean, onEraserSoundChange: (Boolean) -> Unit, pageCurlEnabled: Boolean, onPageCurlChange: (Boolean) -> Unit,
     onUpdates: () -> Unit, onDismiss: () -> Unit
 ) {
@@ -88,9 +87,10 @@ internal fun AppearanceDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Música da paleta", Modifier.weight(1f))
-                    Switch(checked = musicEnabled, onCheckedChange = onMusicChange)
+                    Text("Som ambiente", Modifier.weight(1f))
+                    Switch(checked = ambientEnabled, onCheckedChange = onAmbientChange)
                 }
+                AmbientCredits()
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Som de página", Modifier.weight(1f))
                     Switch(checked = soundEnabled, onCheckedChange = onSoundChange)
@@ -102,10 +102,6 @@ internal fun AppearanceDialog(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Animação de virar página", Modifier.weight(1f))
                     Switch(checked = pageCurlEnabled, onCheckedChange = onPageCurlChange)
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Adesivos e fitas", Modifier.weight(1f))
-                    Switch(checked = showStickers, onCheckedChange = onStickerVisibilityChange)
                 }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

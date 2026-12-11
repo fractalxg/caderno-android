@@ -122,7 +122,7 @@ internal fun renderNotePage(
                 width, height.toFloat(), width, density)
             canvas.drawPath(guides, paperGuidePaint(paper.type))
         }
-        SourceLayer().draw(canvas, placements, backgrounds, width, height.toFloat(), decorate = !contentOnly && context.stickersVisible())
+        SourceLayer().draw(canvas, placements, backgrounds, width, height.toFloat(), withShadow = !contentOnly)
         val (markers, writing) = strokes.partition { it.kind == BrushKind.HIGHLIGHTER }
         if (!contentOnly && markers.isNotEmpty()) {
             val layer = canvas.saveLayer(region, null)
