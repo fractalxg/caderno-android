@@ -128,7 +128,11 @@ class MainActivity : ComponentActivity() {
                         ambient.close()
                     }
                 }
-                LaunchedEffect(palette.ocean, ambientEnabled) { ambient.select(palette.ocean.takeIf { ambientEnabled }) }
+                var ambientTrack by remember {
+                    mutableStateOf(AmbientTrack.entries.firstOrNull { it.name == preferences.getString("ambient_track", null) }
+                        ?: AmbientTrack.SEA)
+                }
+                LaunchedEffect(ambientTrack, ambientEnabled) { ambient.select(ambientTrack.takeIf { ambientEnabled }) }
                 var paletteOpen by rememberSaveable { mutableStateOf(false) }
                 var pageSoundEnabled by remember { mutableStateOf(preferences.getBoolean("page_sound", true)) }
                 val pageSound = remember { PageTurnSound(applicationContext) }
@@ -171,6 +175,9 @@ class MainActivity : ComponentActivity() {
                         }, ambientEnabled = ambientEnabled, onAmbientChange = {
                             ambientEnabled = it
                             preferences.edit().putBoolean("ambient_sound", it).apply()
+                        }, ambientTrack = ambientTrack, onAmbientTrackChange = {
+                            ambientTrack = it
+                            preferences.edit().putString("ambient_track", it.name).apply()
                         }, soundEnabled = pageSoundEnabled, onSoundChange = {
                             pageSoundEnabled = it
                             if (!it) pageSound.stop()

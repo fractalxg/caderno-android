@@ -76,10 +76,10 @@ internal fun AppearanceDialog(
     selected: AppPalette, onSelect: (AppPalette) -> Unit, soundEnabled: Boolean,
     onSoundChange: (Boolean) -> Unit,
     ambientEnabled: Boolean, onAmbientChange: (Boolean) -> Unit,
+    ambientTrack: AmbientTrack, onAmbientTrackChange: (AmbientTrack) -> Unit,
     eraserSoundEnabled: Boolean, onEraserSoundChange: (Boolean) -> Unit, pageCurlEnabled: Boolean, onPageCurlChange: (Boolean) -> Unit,
     onUpdates: () -> Unit, onDismiss: () -> Unit
 ) {
-    var penTest by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Configurações") },
@@ -89,8 +89,13 @@ internal fun AppearanceDialog(
                     Text("Som ambiente", Modifier.weight(1f))
                     Switch(checked = ambientEnabled, onCheckedChange = onAmbientChange)
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AmbientTrack.entries.forEach { track ->
+                        FilterChip(selected = ambientTrack == track, onClick = { onAmbientTrackChange(track) },
+                            label = { Text(track.label) })
+                    }
+                }
                 AmbientCredits()
-                TextButton(onClick = { penTest = true }) { Text("Diagnosticar caneta") }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Som de página", Modifier.weight(1f))
                     Switch(checked = soundEnabled, onCheckedChange = onSoundChange)
@@ -123,7 +128,6 @@ internal fun AppearanceDialog(
             }
         }
     )
-    if (penTest) PenDiagnosticDialog { penTest = false }
 }
 
 @Composable

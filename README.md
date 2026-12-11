@@ -103,4 +103,5 @@ O certificado de produção tem SHA-256 `4d660dd13242a6774aa81d12c87e90a3defce9f
 ### Sons ambientes
 
 - **Mar** — [Oceanwavescrushing](https://commons.wikimedia.org/wiki/File:Oceanwavescrushing.ogg), gravação de campo de Luftrum no fiorde de Kalundborg, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Áudio original, reproduzido em loop com volume reduzido.
-- **Espaço** — [The Eerie Sounds of Saturn's Radio Emissions](https://space-audio.org/cassini/SKR1/), University of Iowa / Cassini Radio and Plasma Wave Science, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). O app suaviza as frequências agudas, adapta a taxa de amostragem e faz uma transição entre o fim e o início do loop.
+- **Chuva** — [Sound of light rainfall](https://commons.wikimedia.org/wiki/File:Sound_of_light_rainfall.ogg), gravação de Mijesty, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Áudio original, reproduzido em loop.
+- **Lofi** — composição original do Caderno em estilo lo-fi, com teclado, baixo e percussão leve.

@@ -18,6 +18,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -88,11 +92,25 @@ internal fun SourceLayoutDialog(
                 val index = placements.indexOfFirst { it.file == selected }
                 val source = placements.getOrNull(index)
                 if (source != null) {
-                    Text(source.displayTitle, style = MaterialTheme.typography.labelLarge)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        LayerButton("↓", "Mover uma camada para baixo", index > 0) { reorder(-1) }
-                        LayerButton("↑", "Mover uma camada para cima", index < placements.lastIndex) { reorder(1) }
-                        LayerButton("↻", "Girar 90 graus", true) {
+                        Text(source.displayTitle, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                        val degrees = ((kotlin.math.round(source.rotation).toInt() % 360) + 360) % 360
+                        val orientation = when (degrees) {
+                            0 -> "De pé"
+                            90, 270 -> "Deitada"
+                            180 -> "De pé, invertida"
+                            else -> null
+                        }
+                        Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Text(if (orientation == null) "$degrees°" else "$degrees° · $orientation",
+                                Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LayerButton(-1, "Mover uma camada para baixo", index > 0) { reorder(-1) }
+                        LayerButton(1, "Mover uma camada para cima", index < placements.lastIndex) { reorder(1) }
+                        LayerButton(0, "Girar 90 graus", true) {
                             val aspect = aspectOf(source, images)
                             val height = 1f / PaperAspectRatio
                             val frame = sourceFrame(source, aspect, height)
@@ -108,7 +126,7 @@ internal fun SourceLayoutDialog(
                             Icon(painterResource(R.drawable.ic_delete_note), "Excluir trecho selecionado")
                         }
                     }
-                    Text("Arraste o trecho. Puxe os cantos para redimensionar e a alça redonda para girar.",
+                    Text("Arraste o trecho. Puxe os cantos para redimensionar. Ao girar pela alça redonda, o trecho encaixa a cada 90°.",
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -122,11 +140,43 @@ internal fun SourceLayoutDialog(
 }
 
 @Composable
-private fun LayerButton(symbol: String, label: String, enabled: Boolean, action: () -> Unit) {
+private fun LayerButton(direction: Int, label: String, enabled: Boolean, action: () -> Unit) {
     IconButton(enabled = enabled, onClick = action,
         modifier = Modifier.semantics { contentDescription = label }) {
-        Text(symbol, style = MaterialTheme.typography.titleLarge)
+        val tint = LocalContentColor.current
+        Canvas(Modifier.size(24.dp)) {
+            val step = size.width / 24
+            fun point(x: Int, y: Int) = Offset(x * step, y * step)
+            fun line(x: Int, y: Int, toX: Int, toY: Int) =
+                drawLine(tint, point(x,y), point(toX,toY), step * 1.7f, StrokeCap.Round)
+            if (direction == 0) {
+                drawArc(tint, -90f, 285f, false, topLeft = point(5,5),
+                    size = Size(step * 14, step * 14), style = Stroke(step * 1.7f, cap = StrokeCap.Round))
+                line(12, 5, 15, 3)
+                line(12, 5, 15, 8)
+            } else {
+                line(3, 8, 8, 5)
+                line(8, 5, 13, 8)
+                line(13, 8, 8, 11)
+                line(8, 11, 3, 8)
+                line(3, 12, 8, 15)
+                line(8, 15, 13, 12)
+                line(3, 16, 8, 19)
+                line(8, 19, 13, 16)
+                val tip = if (direction > 0) 6 else 18
+                val wing = tip + direction * 3
+                line(18, 6, 18, 18)
+                line(18, tip, 15, wing)
+                line(18, tip, 21, wing)
+            }
+        }
     }
+}
+
+private fun rotationSnap(angle: Float, held: Float?): Float? {
+    if (held != null && kotlin.math.abs(angle - held) <= 9f) return held
+    val cardinal = kotlin.math.round(angle / 90f) * 90f
+    return cardinal.takeIf { kotlin.math.abs(angle - it) <= 5f }
 }
 
 private fun aspectOf(source: PageSource, images: Map<String, Bitmap>): Float =
@@ -158,6 +208,7 @@ private fun SourceBoard(
     val layer = remember { SourceLayer() }
     val brush = remember { InkBrush() }
     val density = androidx.compose.ui.platform.LocalDensity.current.density
+    val haptic = LocalHapticFeedback.current
     val outline = MaterialTheme.colorScheme.primary
     val shape = RoundedCornerShape(8.dp)
     val sheetHeight = 1f / PaperAspectRatio
@@ -176,8 +227,10 @@ private fun SourceBoard(
         .pointerInput(Unit) {
             var drag: SourceDrag? = null
             var total = Offset.Zero
+            var snap: Float? = null
             detectDragGestures(onDragStart = { touch ->
                 total = Offset.Zero
+                snap = null
                 val point = touch / size.width.toFloat()
                 val radius = 18.dp.toPx() / size.width
                 val active = current.firstOrNull { it.file == selection }
@@ -206,7 +259,10 @@ private fun SourceBoard(
                     action.rotating -> {
                         fun angle(offset: Offset) = Math.toDegrees(atan2(offset.y, offset.x).toDouble()).toFloat()
                         val degrees = source.rotation + angle(point - frame.center) - angle(action.start - frame.center)
-                        placeSource(source, action.aspect, sheetHeight, frame.center, frame.width, degrees)
+                        val next = rotationSnap(degrees, snap)
+                        if (next != null && next != snap) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        snap = next
+                        placeSource(source, action.aspect, sheetHeight, frame.center, frame.width, next ?: degrees)
                     }
                     action.corner >= 0 -> {
                         val corners = frame.corners(source.rotation)
