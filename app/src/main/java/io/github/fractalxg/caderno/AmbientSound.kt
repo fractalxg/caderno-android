@@ -77,7 +77,7 @@ internal class AmbientSound(context: Context) : AutoCloseable {
             it.setVolume(normalVolume, normalVolume)
             player = it
         }
-        playback?.start()
+        playback?.let { if (!it.isPlaying) it.start() }
     }
 
     private fun pause() {
@@ -93,5 +93,13 @@ internal class AmbientSound(context: Context) : AutoCloseable {
     override fun close() {
         select(null)
         abandonFocus()
+    }
+}
+
+internal class AmbientSoundModel(application: android.app.Application) : androidx.lifecycle.AndroidViewModel(application) {
+    val sound = AmbientSound(application)
+
+    override fun onCleared() {
+        sound.close()
     }
 }

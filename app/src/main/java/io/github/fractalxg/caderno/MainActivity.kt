@@ -85,6 +85,19 @@ import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
     private val penRouter = PenRouter()
+    private val ambientModel by lazy {
+        androidx.lifecycle.ViewModelProvider(this)[AmbientSoundModel::class.java]
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ambientModel.sound.setForeground(true)
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) ambientModel.sound.setForeground(false)
+        super.onStop()
+    }
 
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean =
         penRouter.dispatch(event) { cancel -> super.dispatchTouchEvent(cancel) } || super.dispatchTouchEvent(event)
@@ -110,23 +123,9 @@ class MainActivity : ComponentActivity() {
                     mutableStateOf(AppPalette.entries.find { it.name == preferences.getString("palette", null) }
                         ?: AppPalette.LAVENDER)
                 }
-                val ambient = remember { AmbientSound(applicationContext) }
+                val ambient = ambientModel.sound
                 var ambientEnabled by remember {
                     mutableStateOf(preferences.getBoolean("ambient_sound", preferences.getBoolean("palette_music", true)))
-                }
-                DisposableEffect(ambient) {
-                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                        when (event) {
-                            androidx.lifecycle.Lifecycle.Event.ON_RESUME -> ambient.setForeground(true)
-                            androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> ambient.setForeground(false)
-                            else -> Unit
-                        }
-                    }
-                    lifecycle.addObserver(observer)
-                    onDispose {
-                        lifecycle.removeObserver(observer)
-                        ambient.close()
-                    }
                 }
                 var ambientTrack by remember {
                     mutableStateOf(AmbientTrack.entries.firstOrNull { it.name == preferences.getString("ambient_track", null) }
@@ -817,11 +816,11 @@ private fun NoteEditor(
             val sheet = Modifier.fillMaxWidth().aspectRatio(pageAspect).clip(RoundedCornerShape(20.dp))
                 .background(cover).padding(horizontal = 5.dp, vertical = 4.dp).clipToBounds()
                 .bringIntoViewRequester(bringPaperIntoView).onSizeChanged { paperSize = it }
-                .pageSoundOnTouch(pager, pageSound)
+                .pageSoundOnTouch(pager, pageSound, perSpread)
             Box(if (pageCurlEnabled) sheet.observeCurlTouch(touch) else sheet) {
                 HorizontalPager(
                     state = pager,
-                    modifier = Modifier.matchParentSize(),
+                    modifier = Modifier.matchParentSize().edgePageSwipes(perSpread),
                     userScrollEnabled = !navigating && !stylusDown,
                     flingBehavior = if (landscape && pageCurlEnabled) {
                         PagerDefaults.flingBehavior(
@@ -1096,12 +1095,15 @@ private data class TurnPosition(
     val page: Int, val offset: Float, val scrolling: Boolean, val settledPage: Int, val dragging: Boolean,
     val programmatic: Boolean
 )
-private fun Modifier.pageSoundOnTouch(pager: PagerState, sound: PageTurnSound?): Modifier {
+private fun Modifier.pageSoundOnTouch(pager: PagerState, sound: PageTurnSound?, perSpread: Int): Modifier {
     if (sound == null) return this
-    return pointerInput(pager, sound) {
+    return pointerInput(pager, sound, perSpread) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            if (down.type != PointerType.Touch || pager.isScrollInProgress) return@awaitEachGesture
+            if (down.type != PointerType.Touch || pager.isScrollInProgress ||
+                !isPageSwipeEdge(down.position.x, size.width / perSpread.toFloat(), PageSwipeEdge.toPx())) {
+                return@awaitEachGesture
+            }
             val originPage = pager.settledPage
             var started = false
             var vertical = false
