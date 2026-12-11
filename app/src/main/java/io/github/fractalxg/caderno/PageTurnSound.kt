@@ -26,7 +26,6 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
     private var dragging = false
     private var seeking = false
     private var progress = 0f
-    private var velocity = 0f
     private var playbackSpeed = 1f
     private var lastMotion = 0L
 
@@ -44,12 +43,12 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
         val clip = scripted ?: return
         clip.seekTo(0L, MediaPlayer.SEEK_CLOSEST)
         clip.setVolume(0.9f, 0.9f)
-        setSpeed(clip, (clip.duration.toFloat() / durationMs).coerceIn(0.5f, 3f))
+        setSpeed(clip, turnSpeed(clip, durationMs))
         if (!clip.isPlaying) clip.start()
         handler.postDelayed(endScript, durationMs.toLong())
     }
 
-    fun move(position: Float, restart: Boolean = false) {
+    fun move(position: Float, durationMs: Int, restart: Boolean = false) {
         if (closed || position <= 0f || muted()) return
         val clip = gesture ?: return
         val now = SystemClock.uptimeMillis()
@@ -59,15 +58,10 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
             silence(clip)
             dragging = true
             progress = 0f
-            velocity = 0f
-            playbackSpeed = 1f
+            playbackSpeed = turnSpeed(clip, durationMs)
             seeking = clip.currentPosition != 0
             if (seeking) clip.seekTo(0L, MediaPlayer.SEEK_CLOSEST)
-            lastMotion = now - 16L
         }
-        val elapsed = (now - lastMotion).coerceIn(8L, 55L)
-        val rate = (position - progress).coerceAtLeast(0f) / elapsed
-        velocity = if (velocity == 0f) rate else velocity * 0.55f + rate * 0.45f
         progress = position.coerceIn(0f, 1f)
         lastMotion = now
         updateGesture()
@@ -87,16 +81,15 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
             silence(clip)
             return
         }
-        val speed = (velocity * clip.duration).coerceIn(0.5f, 3f)
         clip.setVolume(0.9f, 0.9f)
-        if (!clip.isPlaying || abs(speed - playbackSpeed) > 0.16f) {
-            setSpeed(clip, speed)
-            playbackSpeed = speed
-        }
+        if (!clip.isPlaying) setSpeed(clip, playbackSpeed)
         if (!clip.isPlaying) clip.start()
         val remaining = ((limit - clip.currentPosition) / playbackSpeed).toLong()
         handler.postDelayed(poll, remaining.coerceIn(2L, 8L))
     }
+
+    private fun turnSpeed(clip: MediaPlayer, durationMs: Int) =
+        (clip.duration.toFloat() / durationMs).coerceIn(0.5f, 3f)
 
     private fun setSpeed(clip: MediaPlayer, speed: Float) {
         runCatching { clip.playbackParams = clip.playbackParams.setSpeed(speed).setPitch(1f) }
@@ -111,7 +104,6 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
         handler.removeCallbacks(endScript)
         dragging = false
         progress = 0f
-        velocity = 0f
         lastMotion = 0L
         gesture?.let(::silence)
         scripted?.let(::silence)

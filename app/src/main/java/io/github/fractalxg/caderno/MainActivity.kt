@@ -672,14 +672,14 @@ private fun NoteEditor(
                     if (pages.containsKey(start) && pages.containsKey(end)) {
                         val progress = Animatable(0f)
                         scriptedCurl = ScriptedCurl(start, end, pages, progress.asState())
-                        val duration = if (perSpread == 2) 640 else 430
+                        val duration = singleTurnDuration(perSpread)
                         pageSound?.riffle(duration)
                         progress.animateTo(1f, tween(durationMillis = duration, easing = LinearEasing))
                     }
                 }
                 pager.scrollToPage(end)
                 selectedPage = end * perSpread
-                if (scriptedCurl == null) pageSound?.riffle(430)
+                if (scriptedCurl == null) pageSound?.riffle(singleTurnDuration(perSpread))
                 withFrameNanos { }
             } finally {
                 scriptedCurl = null
@@ -706,7 +706,7 @@ private fun NoteEditor(
                 val update = motion.update(frame.page, frame.offset, frame.scrolling, frame.settledPage, frame.dragging)
                 if (frame.programmatic) return@collect
                 when (update) {
-                    is PageTurnMotion.Update.Motion -> pageSound.move(update.progress, update.restart)
+                    is PageTurnMotion.Update.Motion -> pageSound.move(update.progress, singleTurnDuration(perSpread), update.restart)
                     PageTurnMotion.Update.Retreat -> pageSound.pauseDrag()
                     PageTurnMotion.Update.Complete -> pageSound.stop()
                     PageTurnMotion.Update.Cancel -> pageSound.stop()
@@ -816,7 +816,7 @@ private fun NoteEditor(
             val sheet = Modifier.fillMaxWidth().aspectRatio(pageAspect).clip(RoundedCornerShape(20.dp))
                 .background(cover).padding(horizontal = 5.dp, vertical = 4.dp).clipToBounds()
                 .bringIntoViewRequester(bringPaperIntoView).onSizeChanged { paperSize = it }
-                .pageSoundOnTouch(pager, pageSound)
+                .pageSoundOnTouch(pager, pageSound, singleTurnDuration(perSpread))
             Box(if (pageCurlEnabled) sheet.observeCurlTouch(touch) else sheet) {
                 HorizontalPager(
                     state = pager,
@@ -1095,9 +1095,11 @@ private data class TurnPosition(
     val page: Int, val offset: Float, val scrolling: Boolean, val settledPage: Int, val dragging: Boolean,
     val programmatic: Boolean
 )
-private fun Modifier.pageSoundOnTouch(pager: PagerState, sound: PageTurnSound?): Modifier {
+private fun singleTurnDuration(perSpread: Int) = if (perSpread == 2) 640 else 430
+
+private fun Modifier.pageSoundOnTouch(pager: PagerState, sound: PageTurnSound?, durationMs: Int): Modifier {
     if (sound == null) return this
-    return pointerInput(pager, sound) {
+    return pointerInput(pager, sound, durationMs) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             if (down.type != PointerType.Touch || pager.isScrollInProgress) {
@@ -1115,7 +1117,7 @@ private fun Modifier.pageSoundOnTouch(pager: PagerState, sound: PageTurnSound?):
                     val y = abs(movement.y)
                     val hasPage = if (movement.x < 0) originPage + 1 < pager.pageCount else originPage > 0
                     if (x >= 1.dp.toPx() && x > y && hasPage) {
-                        sound.move(0.012f)
+                        sound.move(0.012f, durationMs)
                         started = true
                     } else if (y >= 3.dp.toPx() && y > x) {
                         vertical = true
