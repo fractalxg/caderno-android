@@ -84,6 +84,11 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
+    private val penRouter = PenRouter()
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean =
+        penRouter.dispatch(event) { cancel -> super.dispatchTouchEvent(cancel) } || super.dispatchTouchEvent(event)
+
     private var updateRequest by mutableLongStateOf(0L)
 
     override fun onNewIntent(intent: Intent) {
@@ -100,84 +105,86 @@ class MainActivity : ComponentActivity() {
         val store = NoteStore(applicationContext)
         val preferences = getSharedPreferences("appearance", MODE_PRIVATE)
         setContent {
-            var palette by remember {
-                mutableStateOf(AppPalette.entries.find { it.name == preferences.getString("palette", null) }
-                    ?: AppPalette.LAVENDER)
-            }
-            val ambient = remember { AmbientSound(applicationContext) }
-            var ambientEnabled by remember {
-                mutableStateOf(preferences.getBoolean("ambient_sound", preferences.getBoolean("palette_music", true)))
-            }
-            DisposableEffect(ambient) {
-                val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                    when (event) {
-                        androidx.lifecycle.Lifecycle.Event.ON_RESUME -> ambient.setForeground(true)
-                        androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> ambient.setForeground(false)
-                        else -> Unit
+            CompositionLocalProvider(LocalPenRouter provides penRouter) {
+                var palette by remember {
+                    mutableStateOf(AppPalette.entries.find { it.name == preferences.getString("palette", null) }
+                        ?: AppPalette.LAVENDER)
+                }
+                val ambient = remember { AmbientSound(applicationContext) }
+                var ambientEnabled by remember {
+                    mutableStateOf(preferences.getBoolean("ambient_sound", preferences.getBoolean("palette_music", true)))
+                }
+                DisposableEffect(ambient) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        when (event) {
+                            androidx.lifecycle.Lifecycle.Event.ON_RESUME -> ambient.setForeground(true)
+                            androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> ambient.setForeground(false)
+                            else -> Unit
+                        }
+                    }
+                    lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycle.removeObserver(observer)
+                        ambient.close()
                     }
                 }
-                lifecycle.addObserver(observer)
-                onDispose {
-                    lifecycle.removeObserver(observer)
-                    ambient.close()
-                }
-            }
-            LaunchedEffect(palette.ocean, ambientEnabled) { ambient.select(palette.ocean.takeIf { ambientEnabled }) }
-            var paletteOpen by rememberSaveable { mutableStateOf(false) }
-            var pageSoundEnabled by remember { mutableStateOf(preferences.getBoolean("page_sound", true)) }
-            val pageSound = remember { PageTurnSound(applicationContext) }
-            val eraserSound = remember { EraserMotionSound(applicationContext) }
-            var eraserSoundEnabled by remember { mutableStateOf(preferences.getBoolean("eraser_sound", true)) }
-            DisposableEffect(pageSound, eraserSound) {
-                onDispose {
-                    pageSound.close()
-                    eraserSound.close()
-                }
-            }
-            SideEffect {
-                val barsController = WindowCompat.getInsetsController(window, window.decorView)
-                barsController.isAppearanceLightStatusBars = !palette.isDark
-                barsController.isAppearanceLightNavigationBars = !palette.isDark
-            }
-            var colors by remember {
-                mutableStateOf(BrushKind.entries.map { preferences.getInt("ink_" + it.name, it.defaultColor) })
-            }
-            var markerIntensity by remember { mutableFloatStateOf(preferences.getFloat("marker_intensity", 0.37f)) }
-            var pageCurlEnabled by remember { mutableStateOf(preferences.getBoolean("page_curl", true)) }
-            val scheme = remember(palette) { palette.colors() }
-            MaterialTheme(colorScheme = scheme) {
-                val updates = rememberCadernoUpdates(updateRequest)
-                Surface(Modifier.fillMaxSize(), color = scheme.background) {
-                    Notebook(store, { paletteOpen = true }, colors, updates, pageCurlEnabled, markerIntensity, { intensity ->
-                        markerIntensity = intensity
-                        preferences.edit().putFloat("marker_intensity", intensity).apply()
-                    },
-                        if (pageSoundEnabled) pageSound else null,
-                        if (eraserSoundEnabled) eraserSound else null) { brush, color ->
-                        colors = colors.toMutableList().apply { set(brush.ordinal, color) }
-                        preferences.edit().putInt("ink_" + brush.name, color).apply()
+                LaunchedEffect(palette.ocean, ambientEnabled) { ambient.select(palette.ocean.takeIf { ambientEnabled }) }
+                var paletteOpen by rememberSaveable { mutableStateOf(false) }
+                var pageSoundEnabled by remember { mutableStateOf(preferences.getBoolean("page_sound", true)) }
+                val pageSound = remember { PageTurnSound(applicationContext) }
+                val eraserSound = remember { EraserMotionSound(applicationContext) }
+                var eraserSoundEnabled by remember { mutableStateOf(preferences.getBoolean("eraser_sound", true)) }
+                DisposableEffect(pageSound, eraserSound) {
+                    onDispose {
+                        pageSound.close()
+                        eraserSound.close()
                     }
                 }
-                if (paletteOpen) {
-                    AppearanceDialog(palette, onSelect = {
-                        palette = it
-                        preferences.edit().putString("palette", it.name).apply()
-                    }, ambientEnabled = ambientEnabled, onAmbientChange = {
-                        ambientEnabled = it
-                        preferences.edit().putBoolean("ambient_sound", it).apply()
-                    }, soundEnabled = pageSoundEnabled, onSoundChange = {
-                        pageSoundEnabled = it
-                        if (!it) pageSound.stop()
-                        preferences.edit().putBoolean("page_sound", it).apply()
-                    }, eraserSoundEnabled = eraserSoundEnabled,
-                    onEraserSoundChange = {
-                        eraserSoundEnabled = it
-                        if (!it) eraserSound.stop()
-                        preferences.edit().putBoolean("eraser_sound", it).apply()
-                    }, pageCurlEnabled = pageCurlEnabled, onPageCurlChange = {
-                        pageCurlEnabled = it
-                        preferences.edit().putBoolean("page_curl", it).apply()
-                    }, onUpdates = { paletteOpen = false; updates.check() }, onDismiss = { paletteOpen = false })
+                SideEffect {
+                    val barsController = WindowCompat.getInsetsController(window, window.decorView)
+                    barsController.isAppearanceLightStatusBars = !palette.isDark
+                    barsController.isAppearanceLightNavigationBars = !palette.isDark
+                }
+                var colors by remember {
+                    mutableStateOf(BrushKind.entries.map { preferences.getInt("ink_" + it.name, it.defaultColor) })
+                }
+                var markerIntensity by remember { mutableFloatStateOf(preferences.getFloat("marker_intensity", 0.37f)) }
+                var pageCurlEnabled by remember { mutableStateOf(preferences.getBoolean("page_curl", true)) }
+                val scheme = remember(palette) { palette.colors() }
+                MaterialTheme(colorScheme = scheme) {
+                    val updates = rememberCadernoUpdates(updateRequest)
+                    Surface(Modifier.fillMaxSize(), color = scheme.background) {
+                        Notebook(store, { paletteOpen = true }, colors, updates, pageCurlEnabled, markerIntensity, { intensity ->
+                            markerIntensity = intensity
+                            preferences.edit().putFloat("marker_intensity", intensity).apply()
+                        },
+                            if (pageSoundEnabled) pageSound else null,
+                            if (eraserSoundEnabled) eraserSound else null) { brush, color ->
+                            colors = colors.toMutableList().apply { set(brush.ordinal, color) }
+                            preferences.edit().putInt("ink_" + brush.name, color).apply()
+                        }
+                    }
+                    if (paletteOpen) {
+                        AppearanceDialog(palette, onSelect = {
+                            palette = it
+                            preferences.edit().putString("palette", it.name).apply()
+                        }, ambientEnabled = ambientEnabled, onAmbientChange = {
+                            ambientEnabled = it
+                            preferences.edit().putBoolean("ambient_sound", it).apply()
+                        }, soundEnabled = pageSoundEnabled, onSoundChange = {
+                            pageSoundEnabled = it
+                            if (!it) pageSound.stop()
+                            preferences.edit().putBoolean("page_sound", it).apply()
+                        }, eraserSoundEnabled = eraserSoundEnabled,
+                        onEraserSoundChange = {
+                            eraserSoundEnabled = it
+                            if (!it) eraserSound.stop()
+                            preferences.edit().putBoolean("eraser_sound", it).apply()
+                        }, pageCurlEnabled = pageCurlEnabled, onPageCurlChange = {
+                            pageCurlEnabled = it
+                            preferences.edit().putBoolean("page_curl", it).apply()
+                        }, onUpdates = { paletteOpen = false; updates.check() }, onDismiss = { paletteOpen = false })
+                    }
                 }
             }
         }
@@ -851,7 +858,7 @@ private fun NoteEditor(
                                 focusedHighlight = focusedHighlight?.takeIf { it.page == index },
                                 eraserSelected = eraseMode,
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
-                                enabled = !navigating && !pager.isScrollInProgress && spread == pager.settledPage,
+                                enabled = !navigating && spread == pager.settledPage,
                                 onActivate = { selectedPage = index },
                                 onStroke = { stroke ->
                                     beforeErasure.remove(index)
