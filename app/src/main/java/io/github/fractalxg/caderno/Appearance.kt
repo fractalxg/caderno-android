@@ -76,7 +76,6 @@ internal fun AppearanceDialog(
     selected: AppPalette, onSelect: (AppPalette) -> Unit, soundEnabled: Boolean,
     onSoundChange: (Boolean) -> Unit,
     ambientEnabled: Boolean, onAmbientChange: (Boolean) -> Unit,
-    touchWrites: Boolean, onTouchWritesChange: (Boolean) -> Unit,
     eraserSoundEnabled: Boolean, onEraserSoundChange: (Boolean) -> Unit, pageCurlEnabled: Boolean, onPageCurlChange: (Boolean) -> Unit,
     onUpdates: () -> Unit, onDismiss: () -> Unit
 ) {
@@ -101,14 +100,6 @@ internal fun AppearanceDialog(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Animação de virar página", Modifier.weight(1f))
                     Switch(checked = pageCurlEnabled, onCheckedChange = onPageCurlChange)
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Caneta por toque")
-                        Text("Para pontas identificadas como dedo. Deslize pela borda para virar.",
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                    Switch(checked = touchWrites, onCheckedChange = onTouchWritesChange)
                 }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

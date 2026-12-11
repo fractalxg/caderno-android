@@ -29,7 +29,7 @@ class PageTurnMotionTest {
     fun shortDragsOnlyUnlockTheStartOfTheSound() {
         val motion = PageTurnMotion(0)
         val start = motion.update(0, 0.12f, true, 0) as PageTurnMotion.Update.Motion
-        assertEquals(43, dragAudioLimit(340, start.progress))
+        assertEquals(40, dragAudioLimit(340, start.progress))
         val returning = motion.update(0, 0.06f, true, 0) as PageTurnMotion.Update.Motion
         assertTrue(returning.restart)
         assertEquals(0.06f, returning.progress, 0.001f)
@@ -40,8 +40,10 @@ class PageTurnMotionTest {
     }
 
     @Test
-    fun incompleteTurnKeepsTheEndOfTheClipReserved() {
-        assertEquals(226, dragAudioLimit(340, 1f))
+    fun audioEndsAtTheSameFractionAsTheGesture() {
+        assertEquals(170, dragAudioLimit(340, 0.5f))
+        assertEquals(0, dragAudioLimit(340, 0f))
+        assertEquals(340, dragAudioLimit(340, 1f))
     }
 
     @Test

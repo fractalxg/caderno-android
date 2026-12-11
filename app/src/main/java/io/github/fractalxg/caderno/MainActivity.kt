@@ -143,13 +143,12 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(BrushKind.entries.map { preferences.getInt("ink_" + it.name, it.defaultColor) })
             }
             var markerIntensity by remember { mutableFloatStateOf(preferences.getFloat("marker_intensity", 0.37f)) }
-            var touchWrites by remember { mutableStateOf(preferences.getBoolean("touch_writes", true)) }
             var pageCurlEnabled by remember { mutableStateOf(preferences.getBoolean("page_curl", true)) }
             val scheme = remember(palette) { palette.colors() }
             MaterialTheme(colorScheme = scheme) {
                 val updates = rememberCadernoUpdates(updateRequest)
                 Surface(Modifier.fillMaxSize(), color = scheme.background) {
-                    Notebook(store, { paletteOpen = true }, colors, updates, pageCurlEnabled, touchWrites, markerIntensity, { intensity ->
+                    Notebook(store, { paletteOpen = true }, colors, updates, pageCurlEnabled, markerIntensity, { intensity ->
                         markerIntensity = intensity
                         preferences.edit().putFloat("marker_intensity", intensity).apply()
                     },
@@ -163,9 +162,6 @@ class MainActivity : ComponentActivity() {
                     AppearanceDialog(palette, onSelect = {
                         palette = it
                         preferences.edit().putString("palette", it.name).apply()
-                    }, touchWrites = touchWrites, onTouchWritesChange = {
-                        touchWrites = it
-                        preferences.edit().putBoolean("touch_writes", it).apply()
                     }, ambientEnabled = ambientEnabled, onAmbientChange = {
                         ambientEnabled = it
                         preferences.edit().putBoolean("ambient_sound", it).apply()
@@ -190,7 +186,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Notebook(
-    store: NoteStore, onAppearance: () -> Unit, colors: List<Int>, updates: UpdateControls, pageCurlEnabled: Boolean, touchWrites: Boolean, markerIntensity: Float,
+    store: NoteStore, onAppearance: () -> Unit, colors: List<Int>, updates: UpdateControls, pageCurlEnabled: Boolean, markerIntensity: Float,
     onIntensityChange: (Float) -> Unit, pageSound: PageTurnSound?,
     eraserSound: EraserMotionSound?, onColor: (BrushKind, Int) -> Unit
 ) {
@@ -289,7 +285,7 @@ private fun Notebook(
                         if (changed !== current) save(changed)
                     }
                 }, onAppearance = onAppearance, colors = colors, onColor = onColor, pageSound = pageSound,
-                    markerIntensity = markerIntensity, onIntensityChange = onIntensityChange, pageCurlEnabled = pageCurlEnabled, touchWrites = touchWrites,
+                    markerIntensity = markerIntensity, onIntensityChange = onIntensityChange, pageCurlEnabled = pageCurlEnabled,
                     eraserSound = eraserSound, openSourcesInitially = importOnOpen,
                     onInitialSourceHandled = { importOnOpen = false },
                     back = { selected = null }, delete = {
@@ -552,7 +548,7 @@ private fun PageTurnButton(label: String, enabled: Boolean, onTurn: () -> Unit) 
 private fun NoteEditor(
     note: Note, modifier: Modifier, landscape: Boolean, initialPage: Int, update: ((Note) -> Note) -> Unit, onAppearance: () -> Unit,
     colors: List<Int>, onColor: (BrushKind, Int) -> Unit, pageSound: PageTurnSound?, eraserSound: EraserMotionSound?,
-    markerIntensity: Float, onIntensityChange: (Float) -> Unit, pageCurlEnabled: Boolean, touchWrites: Boolean,
+    markerIntensity: Float, onIntensityChange: (Float) -> Unit, pageCurlEnabled: Boolean,
     openSourcesInitially: Boolean, onInitialSourceHandled: () -> Unit, back: () -> Unit, delete: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -681,6 +677,7 @@ private fun NoteEditor(
 
     var layoutPage by rememberSaveable { mutableIntStateOf(0) }
     var stagedSources by rememberSaveable { mutableStateOf<List<PageSource>?>(null) }
+    var stylusDown by remember(perSpread) { mutableStateOf(false) }
     val currentPaper = note.paperFor(activePage)
     val pageAspect = PaperAspectRatio * perSpread
     DisposableEffect(eraserSound) { onDispose { eraserSound?.stop() } }
@@ -698,7 +695,7 @@ private fun NoteEditor(
                 when (update) {
                     is PageTurnMotion.Update.Motion -> pageSound.move(update.progress, update.restart)
                     PageTurnMotion.Update.Retreat -> pageSound.pauseDrag()
-                    PageTurnMotion.Update.Complete -> pageSound.finish()
+                    PageTurnMotion.Update.Complete -> pageSound.stop()
                     PageTurnMotion.Update.Cancel -> pageSound.stop()
                     null -> Unit
                 }
@@ -806,12 +803,12 @@ private fun NoteEditor(
             val sheet = Modifier.fillMaxWidth().aspectRatio(pageAspect).clip(RoundedCornerShape(20.dp))
                 .background(cover).padding(horizontal = 5.dp, vertical = 4.dp).clipToBounds()
                 .bringIntoViewRequester(bringPaperIntoView).onSizeChanged { paperSize = it }
-                .pageSoundOnTouch(pager, pageSound, touchWrites, perSpread)
+                .pageSoundOnTouch(pager, pageSound)
             Box(if (pageCurlEnabled) sheet.observeCurlTouch(touch) else sheet) {
                 HorizontalPager(
                     state = pager,
                     modifier = Modifier.matchParentSize(),
-                    userScrollEnabled = !navigating,
+                    userScrollEnabled = !navigating && !stylusDown,
                     flingBehavior = if (landscape && pageCurlEnabled) {
                         PagerDefaults.flingBehavior(
                             state = pager,
@@ -844,7 +841,7 @@ private fun NoteEditor(
                                 paperType = pagePaper.type,
                                 noteId = note.id,
                                 source = note.sources[index],
-                                touchWrites = touchWrites,
+                                onStylusContact = { stylusDown = it },
                                 spacing = pagePaper.spacing.forType(pagePaper.type),
                                 strokes = note.pages.getOrNull(index).orEmpty(),
                                 weight = brushWidth,
@@ -1085,15 +1082,12 @@ private data class TurnPosition(
     val page: Int, val offset: Float, val scrolling: Boolean, val settledPage: Int, val dragging: Boolean,
     val programmatic: Boolean
 )
-private fun Modifier.pageSoundOnTouch(pager: PagerState, sound: PageTurnSound?, touchWrites: Boolean, perSpread: Int): Modifier {
+private fun Modifier.pageSoundOnTouch(pager: PagerState, sound: PageTurnSound?): Modifier {
     if (sound == null) return this
-    return pointerInput(pager, sound, touchWrites, perSpread) {
+    return pointerInput(pager, sound) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             if (down.type != PointerType.Touch || pager.isScrollInProgress) return@awaitEachGesture
-            val width = size.width.toFloat() / perSpread
-            val xInSheet = down.position.x % width
-            if (touchWrites && xInSheet in 26.dp.toPx()..(width - 26.dp.toPx())) return@awaitEachGesture
             val originPage = pager.settledPage
             var started = false
             var vertical = false

@@ -7,7 +7,6 @@ import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.util.Log
 import kotlin.math.abs
 
 internal class PageTurnSound(context: Context) : AutoCloseable {
@@ -17,157 +16,123 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
         .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
-    private val clips = listOf(R.raw.paper_riffle)
-        .mapNotNull { MediaPlayer.create(context, it, attributes, AudioManager.AUDIO_SESSION_ID_GENERATE) }
-        .toMutableList()
-    private var active: MediaPlayer? = null
-    private var previous: MediaPlayer? = null
+    private fun player(context: Context) = MediaPlayer.create(context, R.raw.paper_riffle, attributes,
+        AudioManager.AUDIO_SESSION_ID_GENERATE)
+    private val gesture = player(context)
+    private val scripted = player(context)
+    private val poll = Runnable { updateGesture() }
+    private val endScript = Runnable { scripted?.let(::silence) }
     private var closed = false
-    private var rewinding = false
-    private var finishing = false
+    private var dragging = false
+    private var seeking = false
     private var progress = 0f
+    private var velocity = 0f
+    private var playbackSpeed = 1f
     private var lastMotion = 0L
-    private val tick = Runnable { syncPlayback() }
-    private val rifflePlayer = MediaPlayer.create(context, R.raw.paper_riffle, attributes, AudioManager.AUDIO_SESSION_ID_GENERATE)
-    private val endRiffle = Runnable {
-        if (!closed) runCatching { rifflePlayer?.let { player -> if (player.isPlaying) player.pause() } }
+
+    init {
+        gesture?.setOnSeekCompleteListener {
+            seeking = false
+            if (dragging) updateGesture()
+        }
     }
 
     fun riffle(durationMs: Int) {
         if (closed) return
         stop()
-        if (isMuted()) return
-        val player = rifflePlayer ?: return
-        runCatching {
-            player.seekTo(0L, MediaPlayer.SEEK_CLOSEST)
-            player.setVolume(0.9f, 0.9f)
-            player.playbackParams = player.playbackParams.setSpeed(
-                (player.duration.toFloat() / durationMs).coerceIn(0.8f, 2.8f))
-            if (!player.isPlaying) player.start()
-            handler.postDelayed(endRiffle, durationMs.toLong() + 40)
-        }
+        if (muted()) return
+        val clip = scripted ?: return
+        clip.seekTo(0L, MediaPlayer.SEEK_CLOSEST)
+        clip.setVolume(0.9f, 0.9f)
+        setSpeed(clip, (clip.duration.toFloat() / durationMs).coerceIn(0.5f, 3f))
+        if (!clip.isPlaying) clip.start()
+        handler.postDelayed(endScript, durationMs.toLong())
     }
 
-    init {
-        for (clip in clips) {
-            clip.setVolume(0.92f, 0.92f)
-            clip.setOnSeekCompleteListener {
-                if (active === it) {
-                    rewinding = false
-                    syncPlayback()
-                }
-            }
-            clip.setOnCompletionListener { if (active === it) stop() }
-            clip.setOnErrorListener { player, code, extra ->
-                Log.w("Caderno", "Falha no som de página ($code, $extra)")
-                if (active === player) {
-                    handler.removeCallbacks(tick)
-                    active = null
-                }
-                clips.remove(player)
-                if (previous === player) previous = null
-                player.release()
-                true
-            }
+    fun move(position: Float, restart: Boolean = false) {
+        if (closed || position <= 0f || muted()) return
+        val clip = gesture ?: return
+        val now = SystemClock.uptimeMillis()
+        if (!dragging || restart) {
+            handler.removeCallbacks(endScript)
+            endScript.run()
+            silence(clip)
+            dragging = true
+            progress = 0f
+            velocity = 0f
+            playbackSpeed = 1f
+            seeking = clip.currentPosition != 0
+            if (seeking) clip.seekTo(0L, MediaPlayer.SEEK_CLOSEST)
+            lastMotion = now - 16L
         }
-    }
-
-    fun move(pageProgress: Float, restart: Boolean = false) {
-        if (closed || pageProgress < 0.002f || isMuted()) return
-        if (active == null || finishing || restart) begin()
-        if (active == null) return
-
-        progress = pageProgress.coerceIn(0f, 1f)
-        lastMotion = SystemClock.uptimeMillis()
-        syncPlayback()
+        val elapsed = (now - lastMotion).coerceIn(8L, 55L)
+        val rate = (position - progress).coerceAtLeast(0f) / elapsed
+        velocity = if (velocity == 0f) rate else velocity * 0.55f + rate * 0.45f
+        progress = position.coerceIn(0f, 1f)
+        lastMotion = now
+        updateGesture()
     }
 
     fun pauseDrag() {
-        if (closed || finishing) return
         lastMotion = 0L
-        syncPlayback()
+        updateGesture()
     }
 
-    fun finish() {
-        if (closed) return
-        if (isMuted()) {
-            stop()
+    private fun updateGesture() {
+        handler.removeCallbacks(poll)
+        val clip = gesture ?: return
+        if (closed || seeking) return
+        val limit = dragAudioLimit(clip.duration, progress)
+        if (!dragging || muted() || SystemClock.uptimeMillis() - lastMotion >= 36 || clip.currentPosition >= limit) {
+            silence(clip)
             return
         }
-        if (active == null || finishing) begin()
-        finishing = true
-        syncPlayback()
-    }
-
-    private fun begin() {
-        stop()
-        val choices = clips.filter { it !== previous }.ifEmpty { clips }
-        val player = choices.randomOrNull() ?: return
-        active = player
-        previous = player
-        rewinding = player.currentPosition != 0
-        if (rewinding) player.seekTo(0L, MediaPlayer.SEEK_CLOSEST)
-    }
-
-    private fun syncPlayback() {
-        handler.removeCallbacks(tick)
-        val player = active ?: return
-        if (rewinding) return
-        if (finishing) {
-            player.setVolume(0.92f, 0.92f)
-            if (!player.isPlaying) player.start()
-            return
+        val speed = (velocity * clip.duration).coerceIn(0.5f, 3f)
+        clip.setVolume(0.9f, 0.9f)
+        if (!clip.isPlaying || abs(speed - playbackSpeed) > 0.16f) {
+            setSpeed(clip, speed)
+            playbackSpeed = speed
         }
-
-        val moving = SystemClock.uptimeMillis() - lastMotion < 72
-        val duration = player.duration
-        val limit = dragAudioLimit(duration, progress)
-        val shouldPlay = moving && player.currentPosition < limit
-        if (shouldPlay) {
-            if (!player.isPlaying) {
-                player.setVolume(0.92f, 0.92f)
-                player.start()
-            }
-            handler.postDelayed(tick, 12)
-        } else {
-            silence(player)
-        }
+        if (!clip.isPlaying) clip.start()
+        val remaining = ((limit - clip.currentPosition) / playbackSpeed).toLong()
+        handler.postDelayed(poll, remaining.coerceIn(2L, 8L))
     }
 
-    private fun isMuted(): Boolean = audio.isStreamMute(AudioManager.STREAM_MUSIC) ||
+    private fun setSpeed(clip: MediaPlayer, speed: Float) {
+        runCatching { clip.playbackParams = clip.playbackParams.setSpeed(speed).setPitch(1f) }
+    }
+
+    private fun muted() = audio.isStreamMute(AudioManager.STREAM_MUSIC) ||
         audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
 
     fun stop() {
         if (closed) return
-        handler.removeCallbacks(endRiffle)
-        endRiffle.run()
-        handler.removeCallbacks(tick)
-        active?.let(::silence)
-        active = null
-        rewinding = false
-        finishing = false
+        handler.removeCallbacks(poll)
+        handler.removeCallbacks(endScript)
+        dragging = false
         progress = 0f
+        velocity = 0f
         lastMotion = 0L
+        gesture?.let(::silence)
+        scripted?.let(::silence)
     }
 
-    private fun silence(player: MediaPlayer) {
-        player.setVolume(0f, 0f)
-        if (player.isPlaying) player.pause()
+    private fun silence(clip: MediaPlayer) {
+        clip.setVolume(0f, 0f)
+        if (clip.isPlaying) clip.pause()
     }
 
     override fun close() {
         if (closed) return
         stop()
         closed = true
-        rifflePlayer?.release()
-        clips.forEach { it.release() }
-        clips.clear()
+        gesture?.release()
+        scripted?.release()
     }
 }
 
-// Keep at least the last third inaudible until another page settles.
 internal fun dragAudioLimit(duration: Int, progress: Float): Int =
-    minOf((duration * progress.coerceIn(0f, 1f) * 0.62f).toInt() + 18, duration * 2 / 3)
+    (duration * progress.coerceIn(0f, 1f)).toInt()
 
 internal class PageTurnMotion(initialPage: Int) {
     private var settled = initialPage
