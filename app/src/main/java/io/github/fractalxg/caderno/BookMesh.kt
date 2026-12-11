@@ -64,6 +64,8 @@ private class BookMotion {
     var yawSpeed = 0f
     var pitchSpeed = 0f
     private var openingSpeed = 0f
+    val leaves = mutableStateListOf<Float>().apply { repeat(loosePaper.size) { add(0f) } }
+    private val leafSpeed = FloatArray(loosePaper.size)
 
     fun frame(dt: Float) {
         if (!dragging) {
@@ -82,6 +84,14 @@ private class BookMotion {
             if (dragging) 0.25f + gravity * 0.92f else 0f).coerceIn(0f, 1.80f)
         openingSpeed = (openingSpeed + (target - opening) * 14f * dt) * exp(-5f * dt)
         opening = (opening + openingSpeed * dt).coerceIn(0f, 1.81f)
+        val fall = (sin(pitch) * cos(yaw) + cos(pitch) * sin(roll)).coerceIn(-1f, 1f)
+        val wind = (yawSpeed * 0.08f + pitchSpeed * 0.04f).coerceIn(-0.5f, 0.5f)
+        for (index in leaves.indices) {
+            val targetLeaf = opening * (fall * (0.26f + index * 0.014f) + wind * 0.24f)
+            val rate = 19f - index * 0.57f
+            leafSpeed[index] = (leafSpeed[index] + (targetLeaf - leaves[index]) * rate * dt) * exp(-3.2f * dt)
+            leaves[index] = (leaves[index] + leafSpeed[index] * dt).coerceIn(-0.56f, 0.56f)
+        }
     }
 }
 
@@ -169,14 +179,17 @@ internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier =
         val open = motion.opening
         val parts = listOf(back, spine, front) + if (open < 0.018f) listOf(closedPaper) else loosePaper
         val faces = parts.flatMap { part ->
-            val bend = open * part.swing
+            val leaf = if (part.leaf >= 0) motion.leaves[part.leaf] else 0f
+            val bend = open * part.swing + leaf
             val c = cos(bend)
             val s = sin(bend)
             part.faces.map { face ->
                 Triple(part, face, face.points.map { point ->
                     val x = point.x + 43f
                     val z = point.z - part.hinge
-                    rotate(Point3(x * c - z * s - 43f, point.y, x * s + z * c + part.hinge))
+                    val flex = leaf * (x / 84f) * (x / 84f) * 14f
+                    val sag = abs(leaf) * (x / 84f) * 4f
+                    rotate(Point3(x * c - z * s - 43f, point.y + sag, x * s + z * c + part.hinge + flex))
                 })
             }
         }.sortedBy { (_, _, points) -> points.sumOf { it.z.toDouble() } }
@@ -246,6 +259,23 @@ internal fun FloatingNotebook(color: Int, paper: PaperType, modifier: Modifier =
                 }
                 val z = face.points.first().z
                 if (face.material == Material.COVER && face.points.all { it.z == z }) {
+                    val inside = kotlin.math.abs(z) < 10f
+                    if (inside) {
+                        val endpaper = Path().apply {
+                            val corners = listOf(at(0.06f, 0.05f), at(0.94f, 0.05f), at(0.94f, 0.95f), at(0.06f, 0.95f))
+                            moveTo(corners[0].x, corners[0].y)
+                            corners.drop(1).forEach { lineTo(it.x, it.y) }
+                            close()
+                        }
+                        val lining = lerp(Color(0xFFEADCC0), cover, 0.22f)
+                        drawPath(endpaper, Brush.linearGradient(listOf(lerp(lining, Color.Black, 0.22f), lining, Color(0xFFFCF0D6)),
+                            start = p[0], end = p[2]))
+                        for (i in 0..3) {
+                            val edge = 0.095f + i * 0.014f
+                            drawLine(Color(0x36755536), at(edge, 0.055f), at(edge, 0.945f), 0.62f * scale)
+                        }
+                        continue
+                    }
                     finish?.let { (palette, _) ->
                         drawCoverPattern(palette, cover, 1.12f * scale, contrast = 1.65f) { at(it.x, it.y) }
                     }

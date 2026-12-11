@@ -1,7 +1,5 @@
 package io.github.fractalxg.caderno
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
@@ -78,6 +76,7 @@ internal fun AppearanceDialog(
     selected: AppPalette, onSelect: (AppPalette) -> Unit, soundEnabled: Boolean,
     onSoundChange: (Boolean) -> Unit,
     ambientEnabled: Boolean, onAmbientChange: (Boolean) -> Unit,
+    touchWrites: Boolean, onTouchWritesChange: (Boolean) -> Unit,
     eraserSoundEnabled: Boolean, onEraserSoundChange: (Boolean) -> Unit, pageCurlEnabled: Boolean, onPageCurlChange: (Boolean) -> Unit,
     onUpdates: () -> Unit, onDismiss: () -> Unit
 ) {
@@ -102,6 +101,14 @@ internal fun AppearanceDialog(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Animação de virar página", Modifier.weight(1f))
                     Switch(checked = pageCurlEnabled, onCheckedChange = onPageCurlChange)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Caneta por toque")
+                        Text("Para pontas identificadas como dedo. Deslize pela borda para virar.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = touchWrites, onCheckedChange = onTouchWritesChange)
                 }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -139,11 +146,7 @@ private fun PaletteCard(palette: AppPalette, selected: Boolean, onSelect: () -> 
             .border(1.dp, theme.outlineVariant, RoundedCornerShape(7.dp))) {
             for (finish in CoverFinish.entries) {
                 val color = finish.color(palette)
-                Canvas(Modifier.weight(1f).fillMaxHeight().background(color)) {
-                    drawCoverPattern(palette, color, 0.65.dp.toPx(), finish) { p ->
-                        Offset(p.x * size.width, p.y * size.height)
-                    }
-                }
+                Box(Modifier.weight(1f).fillMaxHeight().background(color))
             }
         }
         Text(palette.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)

@@ -17,7 +17,7 @@ internal class PageTurnSound(context: Context) : AutoCloseable {
         .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
-    private val clips = listOf(R.raw.paper_turn_1, R.raw.paper_turn_2, R.raw.paper_turn_3)
+    private val clips = listOf(R.raw.paper_riffle)
         .mapNotNull { MediaPlayer.create(context, it, attributes, AudioManager.AUDIO_SESSION_ID_GENERATE) }
         .toMutableList()
     private var active: MediaPlayer? = null

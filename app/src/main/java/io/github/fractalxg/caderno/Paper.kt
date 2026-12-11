@@ -76,7 +76,8 @@ internal fun Paper(
     onRubEnd: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    onActivate: () -> Unit = {}
+    onActivate: () -> Unit = {},
+    touchWrites: Boolean = true
 ) {
     val shape = RoundedCornerShape(PaperCornerRadius)
     val context = LocalContext.current
@@ -94,6 +95,7 @@ internal fun Paper(
     var erasing by remember { mutableStateOf(false) }
     var pointer by remember { mutableIntStateOf(-1) }
     var width by remember { mutableIntStateOf(1) }
+    val turnEdge = with(LocalDensity.current) { 26.dp.toPx() }
     val minimumDistance = with(LocalDensity.current) { 0.5.dp.toPx() }
     val paperDensity = LocalDensity.current.density
     val eraserRadius = with(LocalDensity.current) { RubRadiusDp.dp.toPx() }
@@ -180,12 +182,14 @@ internal fun Paper(
             .semantics { contentDescription = source?.title ?: "Área de escrita à mão" }
             .pointerInteropFilter(disallow) { event ->
                 val index = event.actionIndex
+                val acceptsInk = event.isPen(index) || (touchWrites &&
+                    event.getX(index) in turnEdge..(width - turnEdge))
                 if (event.actionMasked == MotionEvent.ACTION_DOWN &&
-                    (!enabled || !event.isPen(index))
+                    (!enabled || !acceptsInk)
                 ) return@pointerInteropFilter false
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                        if (pointer == -1 && event.isPen(index)) {
+                        if (pointer == -1 && acceptsInk) {
                             onActivate()
                             active.clear()
                             shapePreview = null
@@ -220,7 +224,7 @@ internal fun Paper(
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                         if (event.getPointerId(index) == pointer) {
-                            if (enabled && event.flags and MotionEvent.FLAG_CANCELED == 0) {
+                            if (event.flags and MotionEvent.FLAG_CANCELED == 0) {
                                 append(event, index, terminal = true)
                                 val points = active.toList()
                                 if (erasing) {
@@ -304,7 +308,10 @@ internal fun Paper(
 }
 
 private fun MotionEvent.isPen(index: Int): Boolean =
-    getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS || getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
+    getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS || getToolType(index) == MotionEvent.TOOL_TYPE_ERASER ||
+        eventFromStylus(this)
+
+private fun eventFromStylus(event: MotionEvent) = event.isFromSource(android.view.InputDevice.SOURCE_STYLUS)
 
 internal class InkBrush {
     private val path = Path()

@@ -86,11 +86,6 @@ internal fun CoverPicker(color: Int, paper: PaperType, onColor: (Int) -> Unit) {
                             .border(if (selected) 2.dp else 1.dp,
                                 if (selected) ring else MaterialTheme.colorScheme.outlineVariant, CircleShape)
                             .padding(4.dp).clip(CircleShape).background(swatch), contentAlignment = Alignment.Center) {
-                            Canvas(Modifier.matchParentSize()) {
-                                drawCoverPattern(palette, swatch, 0.8.dp.toPx(), type) { p ->
-                                    Offset(p.x * size.width, p.y * size.height)
-                                }
-                            }
                             Canvas(Modifier.size(17.dp)) {
                                 if (selected) {
                                     val check = Path().apply {

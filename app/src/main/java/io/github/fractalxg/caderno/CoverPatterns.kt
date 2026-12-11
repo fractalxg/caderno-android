@@ -5,7 +5,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.luminance
 import kotlin.math.PI
 import kotlin.math.cos
@@ -180,22 +179,6 @@ internal fun DrawScope.drawCoverPattern(palette: AppPalette, base: Color, lineWi
         } else {
             drawPath(path, tone.copy(alpha = (mark.strength * contrast).coerceAtMost(0.80f)),
                 style = androidx.compose.ui.graphics.drawscope.Stroke(lineWidth, cap = StrokeCap.Round))
-        }
-    }
-}
-internal fun DrawScope.drawBindingTexture(palette: AppPalette, cover: Color, side: Float, edge: Float) {
-    for (x in listOf(0f, size.width - side)) {
-        clipRect(x, 0f, x + side, size.height) {
-            drawCoverPattern(palette, cover, side * 0.115f, contrast = 1.6f) { p ->
-                Offset(x + p.x * side, p.y * size.height)
-            }
-        }
-    }
-    for (y in listOf(0f, size.height - edge)) {
-        clipRect(0f, y, size.width, y + edge) {
-            drawCoverPattern(palette, cover, edge * 0.13f, contrast = 1.6f) { p ->
-                Offset(p.x * size.width, y + p.y * edge)
-            }
         }
     }
 }

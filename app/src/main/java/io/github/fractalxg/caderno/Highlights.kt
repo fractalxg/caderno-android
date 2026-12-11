@@ -109,9 +109,14 @@ private fun Bitmap.containsInkOrImage(): Boolean {
 }
 
 @Composable
-internal fun HighlightsDialog(note: Note, onSelect: (HighlightExcerpt) -> Unit, onDismiss: () -> Unit) {
+internal fun rememberHighlightExcerpts(note: Note): List<HighlightExcerpt>? {
     val context = LocalContext.current
-    val excerpts by produceState<List<HighlightExcerpt>?>(null, note) {
+    val excerpts by produceState<List<HighlightExcerpt>?>(null, note.pages, note.sources) {
+        if (note.pages.none { page -> page.any { it.kind == BrushKind.HIGHLIGHTER } }) {
+            value = emptyList()
+            return@produceState
+        }
+        kotlinx.coroutines.delay(170)
         value = withContext(Dispatchers.IO) {
             val brush = InkBrush()
             note.pages.flatMapIndexed(::groupedHighlights).filter { excerpt ->
@@ -124,9 +129,14 @@ internal fun HighlightsDialog(note: Note, onSelect: (HighlightExcerpt) -> Unit, 
             }
         }
     }
+    return excerpts
+}
+
+@Composable
+internal fun HighlightsDialog(note: Note, excerpts: List<HighlightExcerpt>, onSelect: (HighlightExcerpt) -> Unit, onDismiss: () -> Unit) {
     val today = remember { java.time.LocalDate.now() }
     val groups = remember(excerpts) {
-        excerpts.orEmpty().sortedByDescending { it.markedAt }.groupBy { excerpt ->
+        excerpts.sortedByDescending { it.markedAt }.groupBy { excerpt ->
             excerpt.markedAt.takeIf { it > 0 }?.let { highlightTime(it).toLocalDate() }
         }
     }
@@ -136,7 +146,6 @@ internal fun HighlightsDialog(note: Note, onSelect: (HighlightExcerpt) -> Unit, 
         title = { Text("Trechos grifados") },
         text = {
             when {
-                excerpts == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 groups.isEmpty() -> Text("Nenhum grifo sobre texto, desenho ou imagem.")
                 else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 470.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     for ((day, entries) in groups) {
