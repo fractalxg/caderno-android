@@ -1,5 +1,6 @@
 package io.github.fractalxg.caderno
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
@@ -15,6 +16,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -89,13 +94,12 @@ internal fun AppearanceDialog(
                     Text("Som ambiente", Modifier.weight(1f))
                     Switch(checked = ambientEnabled, onCheckedChange = onAmbientChange)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.selectableGroup().padding(bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     AmbientTrack.entries.forEach { track ->
-                        FilterChip(selected = ambientTrack == track, onClick = { onAmbientTrackChange(track) },
-                            label = { Text(track.label) })
+                        AmbientOption(track, ambientTrack == track, ambientEnabled) { onAmbientTrackChange(track) }
                     }
                 }
-                AmbientCredits()
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Som de página", Modifier.weight(1f))
                     Switch(checked = soundEnabled, onCheckedChange = onSoundChange)
@@ -149,5 +153,67 @@ private fun PaletteCard(palette: AppPalette, selected: Boolean, onSelect: () -> 
         }
         Text(palette.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
         if (selected) RadioButton(selected = true, onClick = null, modifier = Modifier.size(20.dp))
+    }
+}
+@Composable
+private fun AmbientOption(track: AmbientTrack, selected: Boolean, soundEnabled: Boolean, onSelect: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    Row(Modifier.fillMaxWidth().clip(shape)
+        .background(if (selected) colors.secondaryContainer else colors.surfaceContainerLow)
+        .border(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant, shape)
+        .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+        .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.size(34.dp).background(colors.surface, CircleShape), contentAlignment = Alignment.Center) {
+            AmbientGlyph(track, colors.primary)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(track.label, style = MaterialTheme.typography.labelLarge)
+            if (selected) Text(if (soundEnabled) "Som selecionado" else "Selecionado · som desligado",
+                style = MaterialTheme.typography.labelSmall, color = colors.onSecondaryContainer)
+        }
+        RadioButton(selected = selected, onClick = null, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun AmbientGlyph(track: AmbientTrack, tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val u = size.width / 24f
+        val symbol = Path().apply {
+            when (track) {
+                AmbientTrack.SEA -> for (y in listOf(7f, 12f, 17f)) {
+                    moveTo(2 * u, y * u)
+                    for (x in listOf(2f, 9f, 16f)) {
+                        cubicTo((x + 2) * u, (y - 3) * u, (x + 4) * u, (y + 3) * u, (x + 7) * u, y * u)
+                    }
+                }
+                AmbientTrack.RAIN -> {
+                    moveTo(5 * u, 13 * u)
+                    cubicTo(u, 13 * u, u, 6 * u, 7 * u, 6 * u)
+                    cubicTo(8 * u, 2 * u, 16 * u, 2 * u, 17 * u, 7 * u)
+                    cubicTo(24 * u, 7 * u, 24 * u, 13 * u, 18 * u, 13 * u)
+                    lineTo(5 * u, 13 * u)
+                    for (x in listOf(7f, 12f, 17f)) {
+                        moveTo(x * u, 16 * u)
+                        lineTo((x - 2) * u, 20 * u)
+                    }
+                }
+                AmbientTrack.WIND -> {
+                    moveTo(2 * u, 8 * u)
+                    lineTo(14 * u, 8 * u)
+                    cubicTo(20 * u, 8 * u, 19 * u, 1 * u, 15 * u, 4 * u)
+                    moveTo(2 * u, 12 * u)
+                    lineTo(20 * u, 12 * u)
+                    cubicTo(24 * u, 12 * u, 24 * u, 7 * u, 21 * u, 8 * u)
+                    moveTo(5 * u, 16 * u)
+                    lineTo(16 * u, 16 * u)
+                    cubicTo(21 * u, 16 * u, 20 * u, 23 * u, 16 * u, 20 * u)
+                }
+            }
+        }
+        drawPath(symbol, tint, style = Stroke(1.7f * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }

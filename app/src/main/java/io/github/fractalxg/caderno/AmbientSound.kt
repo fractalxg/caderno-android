@@ -9,7 +9,7 @@ import android.media.MediaPlayer
 internal enum class AmbientTrack(val label: String, val resource: Int, val volume: Float) {
     SEA("Mar", R.raw.ambient_ocean, 0.25f),
     RAIN("Chuva", R.raw.ambient_rain, 0.28f),
-    LOFI("Lofi", R.raw.ambient_lofi, 0.20f)
+    WIND("Ventania", R.raw.ambient_wind, 0.22f)
 }
 
 internal class AmbientSound(context: Context) : AutoCloseable {
@@ -93,18 +93,5 @@ internal class AmbientSound(context: Context) : AutoCloseable {
     override fun close() {
         select(null)
         abandonFocus()
-    }
-}
-
-@androidx.compose.runtime.Composable
-internal fun AmbientCredits() {
-    val uri = androidx.compose.ui.platform.LocalUriHandler.current
-    androidx.compose.foundation.layout.Row {
-        androidx.compose.material3.TextButton(onClick = {
-            uri.openUri("https://commons.wikimedia.org/wiki/File:Oceanwavescrushing.ogg")
-        }) { androidx.compose.material3.Text("Mar · Luftrum") }
-        androidx.compose.material3.TextButton(onClick = {
-            uri.openUri("https://commons.wikimedia.org/wiki/File:Sound_of_light_rainfall.ogg")
-        }) { androidx.compose.material3.Text("Chuva · Mijesty") }
     }
 }

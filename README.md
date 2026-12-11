@@ -100,8 +100,11 @@ O GitHub Actions compila, alinha e assina o APK de produção. A publicação s�
 A assinatura permanente começou na v1.8.1. Caso o Android rejeite a atualização de uma instalação antiga assinada com chave de depuração, preserve as notas antes de remover a instalação. Desinstalar o app apaga os dados locais.
 
 O certificado de produção tem SHA-256 `4d660dd13242a6774aa81d12c87e90a3defce9f9eb9c02d733e2ac95309a2092`.
+
 ### Sons ambientes
 
+Em **Configurações → Som ambiente**, ative o som e selecione **Mar**, **Chuva** ou **Ventania**. A seleção é indicada pelo contorno e pelo marcador do cartão. O app guarda a escolha, independentemente da paleta, e pausa a reprodução quando sai do primeiro plano.
+
 - **Mar** — [Oceanwavescrushing](https://commons.wikimedia.org/wiki/File:Oceanwavescrushing.ogg), gravação de campo de Luftrum no fiorde de Kalundborg, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Áudio original, reproduzido em loop com volume reduzido.
-- **Chuva** — [Sound of light rainfall](https://commons.wikimedia.org/wiki/File:Sound_of_light_rainfall.ogg), gravação de Mijesty, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Áudio original, reproduzido em loop.
-- **Lofi** — composição original do Caderno em estilo lo-fi, com teclado, baixo e percussão leve.
+- **Chuva** — [Garden rainfall](https://commons.wikimedia.org/wiki/File:Garden_rainfall.ogg), gravação de chuva em um jardim por Lionel Allorge, na edição publicada por Sampayu. [Licença Arte Livre](https://artlibre.org/licence/lal/en/)
+- **Ventania** — [Strong Wind Through Spruce With Birds](https://freesound.org/people/Sotiris_Laskaris/sounds/679753/), gravação de rajadas em uma floresta de abetos por Sotiris Laskaris. [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
