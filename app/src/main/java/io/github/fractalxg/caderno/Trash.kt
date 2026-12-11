@@ -39,8 +39,10 @@ internal fun TrashDialog(entries: List<TrashItem>, onRestore: (TrashItem) -> Uni
                                 Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(formatter.format(Date(item.deletedAt)), style = MaterialTheme.typography.bodySmall)
                             }
-                            IconButton(onClick = { onRestore(item) }) {
-                                Icon(painterResource(R.drawable.ic_restore), "Restaurar ${item.title}")
+                            TextButton(onClick = { onRestore(item) }) {
+                                Icon(painterResource(R.drawable.ic_restore), null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Restaurar")
                             }
                         }
                     }

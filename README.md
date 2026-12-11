@@ -106,5 +106,5 @@ O certificado de produção tem SHA-256 `4d660dd13242a6774aa81d12c87e90a3defce9f
 Em **Configurações → Som ambiente**, ative o som e selecione **Mar**, **Chuva** ou **Ventania**. A seleção é indicada pelo contorno e pelo marcador do cartão. O app guarda a escolha, independentemente da paleta, e pausa a reprodução quando sai do primeiro plano.
 
 - **Mar** — [Oceanwavescrushing](https://commons.wikimedia.org/wiki/File:Oceanwavescrushing.ogg), gravação de campo de Luftrum no fiorde de Kalundborg, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Áudio original, reproduzido em loop com volume reduzido.
-- **Chuva** — [Garden rainfall](https://commons.wikimedia.org/wiki/File:Garden_rainfall.ogg), gravação de chuva em um jardim por Lionel Allorge, na edição publicada por Sampayu. [Licença Arte Livre](https://artlibre.org/licence/lal/en/)
+- **Chuva** — [Rain and Thunder](https://freesound.org/people/pmstrain/sounds/348805/), gravação de chuva com trovões distantes feita por pmstrain em Onalaska, Wisconsin. [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
 - **Ventania** — [Strong Wind Through Spruce With Birds](https://freesound.org/people/Sotiris_Laskaris/sounds/679753/), gravação de rajadas em uma floresta de abetos por Sotiris Laskaris. [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
