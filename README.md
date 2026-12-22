@@ -6,13 +6,13 @@ Aplicativo Android de anotações manuscritas com caneta digital. As notas ficam
 
 ## Uso
 
-- **Nova nota** — escolha sulfite, papel com linhas ou pontilhado. O ícone de papel no editor muda o tipo e o espaçamento da página aberta, com prévia.
-- **Escrita** — escolha lápis, caneta ou marca-texto. A espessura e a cor podem ser ajustadas por ferramenta, e o marca-texto tem controle de intensidade. A variação com pressão depende do aparelho e da caneta. A borracha clareia a tinta conforme a ponta passa na área.
-- **Páginas** — deslize o dedo sobre a folha ou use **Anterior** e **Próxima**. Toque na contagem para ir direto a uma folha. Em retrato, o editor mostra uma página. Em paisagem, abre duas folhas lado a lado e vira o par. A dobra acompanha o dedo e pode ser desligada em **Configurações**. Pelo editor, é possível selecionar uma ou várias folhas para excluir.
-- **Grifos** — use **Pesquisar trecho grifado** para ver recortes agrupados por data. Linhas próximas podem formar um único recorte. Ao tocar em um trecho, o app abre a página e realça a região.
-- **Biblioteca** — fixe notas com o marcador ao lado do título. O menu de três pontos permite editar o título, fazer uma cópia, exportar ou mover a nota para a lixeira. O ícone da lixeira aparece quando há notas a restaurar ou excluir permanentemente.
-- **Exportação** — o PDF reúne todas as páginas. PNG e JPG geram uma imagem por página, reunidas em ZIP quando a nota tem várias folhas. A exportação inclui a escrita, as fontes importadas e as guias do papel.
-- **Configurações** — a engrenagem abre o seletor de paletas com 10 temas claros e 10 escuros. Também permite ajustar os sons de página e borracha.
+- **Nova nota.** Escolha papel sulfite, com linhas, pontilhado ou quadriculado. O tipo de papel e o espaçamento podem variar por folha. Na criação, escolha a cor da capa dura e veja o acabamento no modelo 3D.
+- **Escrita.** Use a caneta digital para escrever com lápis, caneta ou marca-texto. Ajuste cor e espessura, além da intensidade do marca-texto. A pressão depende do aparelho e da caneta. A borracha clareia a tinta conforme a ponta passa sobre ela. O editor oferece a opção **Desfazer**.
+- **Navegação.** Deslize o dedo horizontalmente de qualquer ponto da folha para virar a página. Deslize na vertical para rolar a tela. Use **Anterior** e **Próxima**, mantenha um botão pressionado para folhear ou toque no número da página para ir a outra folha. Em retrato aparece uma folha por vez. Em paisagem, o caderno abre duas folhas lado a lado. A animação da dobra pode ser desligada nas configurações.
+- **Grifos.** Quando há trechos disponíveis, o editor mostra **Pesquisar trecho grifado**. O índice agrupa os recortes por data. Ao escolher um trecho, o app abre a folha e ilumina a tinta do marca-texto.
+- **Biblioteca e lixeira.** Fixe notas no topo ou use o menu de três pontos para renomear, duplicar, exportar e excluir. Toque no indicador de páginas para abrir a prévia 3D e o carrossel. Na lixeira, consulte a data e o horário da exclusão, restaure notas ou folhas individuais, ou esvazie a lixeira.
+- **Exportação.** PDF reúne todas as folhas. PNG e JPG geram uma imagem por folha e usam ZIP para notas com várias páginas. A exportação inclui a escrita, os trechos importados e as guias do papel.
+- **Configurações.** Escolha entre 20 paletas de Espaço e Mar. Controle separadamente a animação de virada, o som da folha, o som da borracha e o som ambiente.
 
 O painel do COLMI R12 Android serviu de referência visual para a biblioteca. [Interface do COLMI R12 Android](https://github.com/fractalxg/colmi-r12-android)
 
@@ -28,7 +28,7 @@ Use **Adicionar fonte** ao criar uma nota ou pelo ícone de folha com um sinal d
 | Arquivo PDF ou texto | Importe arquivos de texto paginados ou selecione páginas e intervalos de um PDF, como `1, 3–5, 8`. O PDF inteiro pode ser importado se tiver até 60 páginas e 80 MB. |
 | Página web | Abra um site HTTPS, role ou dê zoom para enquadrar e insira o trecho visível. O histórico local sugere endereços já visitados. |
 
-Cada fonte entra como uma ou mais páginas e recebe um título na barra de ferramentas. Você pode escrever e grifar sobre a página importada.
+Ao importar, insira o conteúdo em novas folhas ou posicione até 12 trechos na mesma folha. Em **Organizar trechos**, toque para selecionar, arraste para mover, puxe os cantos para redimensionar dentro das margens e use a alça redonda para girar. O editor mostra o ângulo e oferece encaixe a cada 90°. Os controles do trecho permitem alterar a ordem das camadas ou excluir apenas o item selecionado. Escreva e grife sobre os trechos normalmente.
 
 ## Formas rápidas
 
@@ -36,15 +36,7 @@ Para regularizar uma linha, elipse, triângulo, retângulo ou seta, desenhe a fo
 
 ## Som de página
 
-Os efeitos são três gravações de folhas virando, sob [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Cada amostra foi recortada para manter uma virada, com redução de graves e ajuste de volume. As gravações alternam sem repetir consecutivamente.
-
-- [Page turned — Beussa](https://freesound.org/people/Beussa/sounds/749880/).
-- [Page Turn — sokworks](https://freesound.org/people/sokworks/sounds/860360/).
-- [page turn - paper book — music_is_wiggly_air](https://freesound.org/people/music_is_wiggly_air/sounds/783672/).
-
-A virada de duas folhas em paisagem usa um recorte de [Quick Page Flipping — lexjharold](https://freesound.org/people/lexjharold/sounds/732601/), sob CC0 1.0.
-
-A distinção entre o ruído contínuo de atrito e os transientes da flexão do papel foi baseada no estudo [Real-Time Sound Synthesis for Paper Material Based on Geometric Analysis](https://diglib.eg.org/items/e8a58682-eac7-4d77-a2df-157dc4e1f5a4).
+A virada manual e os botões **Anterior** e **Próxima** usam a mesma gravação. Ao deslizar, o áudio começa no início e mantém a velocidade dos botões. A reprodução pausa quando o gesto para e é limitada ao progresso da virada. [Quick Page Flipping — lexjharold, CC0 1.0](https://freesound.org/people/lexjharold/sounds/732601/)
 
 ## Som da borracha
 
@@ -57,15 +49,16 @@ O efeito acompanha o movimento da caneta e pode ser desligado em **Configuraçõ
 
 | Tecnologia | Uso no Caderno |
 |---|---|
-| Kotlin e corrotinas | Lógica das notas, persistência e operações de importação, exportação e download fora da thread principal. |
+| Kotlin e Kotlin Coroutines | Lógica das notas, persistência e operações de importação, exportação e download fora da thread principal. |
 | Jetpack Compose e Material 3 | Interface, temas, controles de escrita e navegação entre folhas. |
-| Android MotionEvent, Canvas, Path e Bitmap | Captura da caneta, leitura da pressão quando disponível e renderização dos traços, do papel e das imagens. |
+| Android MotionEvent, Canvas, Path e Bitmap | Roteamento dos eventos da caneta, leitura da pressão quando disponível e renderização da tinta, do papel, dos trechos e da prévia 3D. |
 | CameraX | Prévia e captura pela câmera traseira em **Tirar uma foto**. |
 | Google ML Kit Document Scanner | Digitalização, correção de perspectiva e retorno das páginas digitalizadas em JPEG. |
 | Android WebView e PixelCopy | Visualização de páginas HTTPS e captura do trecho renderizado. |
 | Storage Access Framework, PdfRenderer e PdfDocument | Seleção de arquivos e destinos, leitura de páginas de PDF e geração de PDF. |
 | SharedPreferences, JSON e arquivos privados | Notas, preferências e imagens de fontes salvas no aparelho. |
-| MediaPlayer e SoundPool | Reprodução dos efeitos de página e atrito da borracha. |
+| Android MediaPlayer, SoundPool e AudioManager | Reprodução da virada, do atrito da borracha e do som ambiente, com controle de foco de áudio. |
+| AndroidX Lifecycle e ViewModel | Preservação do player de som ambiente durante mudanças de orientação. |
 | HTTPS, API do GitHub Releases e AndroidX FileProvider | Consulta à nova versão, download do APK e entrega ao instalador do Android. |
 | Gradle Wrapper, Kotlin DSL e Android Gradle Plugin | Configuração e compilação do projeto. |
 | JUnit, Git e GitHub Actions | Testes automatizados, controle de versões e publicação do APK assinado. |
@@ -103,7 +96,7 @@ O certificado de produção tem SHA-256 `4d660dd13242a6774aa81d12c87e90a3defce9f
 
 ### Sons ambientes
 
-Em **Configurações → Som ambiente**, ative o som e selecione **Mar**, **Chuva** ou **Ventania**. A seleção é indicada pelo contorno e pelo marcador do cartão. O app guarda a escolha, independentemente da paleta, e pausa a reprodução quando sai do primeiro plano.
+Em **Configurações → Som ambiente**, ative o som e selecione **Mar**, **Chuva** ou **Ventania**. A seleção é indicada pelo contorno e pelo marcador do cartão. O app guarda a escolha, independentemente da paleta, preserva a posição da faixa ao girar o aparelho e pausa a reprodução quando sai do primeiro plano.
 
 - **Mar** — [Oceanwavescrushing](https://commons.wikimedia.org/wiki/File:Oceanwavescrushing.ogg), gravação de campo de Luftrum no fiorde de Kalundborg, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Áudio original, reproduzido em loop com volume reduzido.
 - **Chuva** — [Rain and Thunder](https://freesound.org/people/pmstrain/sounds/348805/), gravação de chuva com trovões distantes feita por pmstrain em Onalaska, Wisconsin. [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
