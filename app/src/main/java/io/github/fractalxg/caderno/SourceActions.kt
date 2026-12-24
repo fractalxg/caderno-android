@@ -270,10 +270,37 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
         )
     }
     if (web) {
-        WebSourceDialog(onDismiss = { web = false }, onCapture = { bitmap, title ->
-            web = false
-            save { importer.capture(bitmap, title) }
-        })
+        var pending by rememberSaveable(noteId) { mutableStateOf(arrayListOf<PageSource>()) }
+        var discard by remember { mutableStateOf(false) }
+        WebSourceDialog(
+            onDismiss = { if (pending.isEmpty()) web = false else discard = true },
+            count = pending.size,
+            onConfirm = {
+                web = false
+                latestImport(pending)
+            },
+            onCapture = { bitmap, title ->
+                val captured = importer.capture(bitmap, title)
+                pending = ArrayList(pending + captured)
+            }
+        )
+        if (discard) {
+            AlertDialog(onDismissRequest = { discard = false },
+                title = { Text("Descartar os trechos capturados?") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        web = false
+                        val files = pending
+                        scope.launch(Dispatchers.IO) {
+                            val directory = sourceDirectory(context, noteId)
+                            files.forEach { java.io.File(directory, it.file).delete() }
+                        }
+                    }) { Text("Descartar") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { discard = false }) { Text("Continuar") }
+                })
+        }
     }
     if ((preparingScanner || stagingScans) && scanPages.isEmpty()) {
         AlertDialog(onDismissRequest = {}, title = { Text("Preparando scanner") },
@@ -299,7 +326,10 @@ internal fun SourceActions(noteId: String, open: Boolean, onDismiss: () -> Unit,
 }
 
 @Composable
-private fun WebSourceDialog(onDismiss: () -> Unit, onCapture: (Bitmap, String) -> Unit) {
+private fun WebSourceDialog(
+    onDismiss: () -> Unit, count: Int, onConfirm: () -> Unit,
+    onCapture: suspend (Bitmap, String) -> Unit
+) {
     var address by rememberSaveable { mutableStateOf("") }
     var openedAddress by rememberSaveable { mutableStateOf<String?>(null) }
     var invalid by rememberSaveable { mutableStateOf(false) }
@@ -372,7 +402,7 @@ private fun WebSourceDialog(onDismiss: () -> Unit, onCapture: (Bitmap, String) -
             onVisit = { visited ->
                 history = (listOf(visited) + history.filterNot { it.url == visited.url }).take(32)
                 store.save(history)
-            }, onCapture = onCapture)
+            }, count = count, onConfirm = onConfirm, onCapture = onCapture)
     }
 }
 
@@ -380,7 +410,7 @@ private fun WebSourceDialog(onDismiss: () -> Unit, onCapture: (Bitmap, String) -
 @Composable
 private fun WebSourcePreview(
     url: String, onAddress: () -> Unit, onDismiss: () -> Unit, onVisit: (WebVisit) -> Unit,
-    onCapture: (Bitmap, String) -> Unit
+    count: Int, onConfirm: () -> Unit, onCapture: suspend (Bitmap, String) -> Unit
 ) {
     var loading by remember { mutableStateOf(true) }
     var loaded by remember { mutableStateOf(false) }
@@ -390,7 +420,7 @@ private fun WebSourcePreview(
     val latestVisit by rememberUpdatedState(onVisit)
     val scope = rememberCoroutineScope()
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = { if (!capturing) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
         Surface(
             shape = MaterialTheme.shapes.large,
@@ -400,7 +430,8 @@ private fun WebSourcePreview(
             Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("Página web", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = onAddress, enabled = !capturing) { Text("Editar endereço") }
+                    Spacer(Modifier.weight(1f))
                     OutlinedButton(enabled = loaded && !capturing, onClick = { browser?.zoomOut() },
                         contentPadding = PaddingValues(horizontal = 12.dp)) { Text("−") }
                     Spacer(Modifier.width(6.dp))
@@ -408,7 +439,11 @@ private fun WebSourcePreview(
                         contentPadding = PaddingValues(horizontal = 12.dp)) { Text("+") }
                 }
                 if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
-                else Text("Role ou dê zoom dentro da prévia para enquadrar o trecho na folha.",
+                else Text(when (count) {
+                    0 -> "Role ou dê zoom para enquadrar o trecho."
+                    1 -> "1 trecho capturado. Capture outro ou confirme."
+                    else -> "$count trechos capturados. Capture outro ou confirme."
+                },
                     style = MaterialTheme.typography.bodySmall)
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
@@ -480,9 +515,7 @@ private fun WebSourcePreview(
                     )
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = onAddress, enabled = !capturing) { Text("Editar endereço") }
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = onDismiss) { Text("Cancelar") }
+                    TextButton(onClick = onDismiss, enabled = !capturing) { Text("Cancelar") }
                     TextButton(enabled = loaded && !capturing, onClick = {
                         val view = browser ?: return@TextButton
                         val window = dialogWindow ?: run {
@@ -501,11 +534,16 @@ private fun WebSourcePreview(
                                         ?: Uri.parse(view.url.orEmpty()).host ?: "Página web"
                                     onCapture(bitmap, title.take(120))
                                 }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                error = (failure as? IOException)?.message ?: "Não foi possível capturar o trecho."
                             } finally {
                                 capturing = false
                             }
                         }
-                    }) { Text(if (capturing) "Capturando…" else "Inserir trecho") }
+                    }) { Text(if (capturing) "Capturando…" else "Capturar") }
+                    TextButton(enabled = count > 0 && !capturing, onClick = onConfirm) { Text("Confirmar") }
                 }
             }
         }
