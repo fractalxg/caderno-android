@@ -516,11 +516,12 @@ private fun WebSourcePreview(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = onDismiss, enabled = !capturing) { Text("Cancelar") }
-                    TextButton(enabled = loaded && !capturing, onClick = {
-                        val view = browser ?: return@TextButton
+                    FilledTonalButton(enabled = loaded && !capturing,
+                        contentPadding = PaddingValues(horizontal = 12.dp), onClick = {
+                        val view = browser ?: return@FilledTonalButton
                         val window = dialogWindow ?: run {
                             error = "Não foi possível acessar a prévia da página."
-                            return@TextButton
+                            return@FilledTonalButton
                         }
                         capturing = true
                         error = null
@@ -543,7 +544,8 @@ private fun WebSourcePreview(
                             }
                         }
                     }) { Text(if (capturing) "Capturando…" else "Capturar") }
-                    TextButton(enabled = count > 0 && !capturing, onClick = onConfirm) { Text("Confirmar") }
+                    Button(enabled = count > 0 && !capturing, onClick = onConfirm,
+                        contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Confirmar") }
                 }
             }
         }

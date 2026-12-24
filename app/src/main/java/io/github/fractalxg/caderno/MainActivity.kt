@@ -12,7 +12,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.core.view.WindowCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -113,16 +112,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null && intent.isCadernoUpdate(this)) updateRequest = System.nanoTime()
         volumeControlStream = AudioManager.STREAM_MUSIC
-        val bars = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
         val store = NoteStore(applicationContext)
         val preferences = getSharedPreferences("appearance", MODE_PRIVATE)
         setContent {
             CompositionLocalProvider(LocalPenRouter provides penRouter) {
-                var palette by remember {
-                    mutableStateOf(AppPalette.entries.find { it.name == preferences.getString("palette", null) }
-                        ?: AppPalette.LAVENDER)
-                }
                 val ambient = ambientModel.sound
                 var ambientEnabled by remember {
                     mutableStateOf(preferences.getBoolean("ambient_sound", preferences.getBoolean("palette_music", true)))
@@ -132,7 +127,7 @@ class MainActivity : ComponentActivity() {
                         ?: AmbientTrack.SEA)
                 }
                 LaunchedEffect(ambientTrack, ambientEnabled) { ambient.select(ambientTrack.takeIf { ambientEnabled }) }
-                var paletteOpen by rememberSaveable { mutableStateOf(false) }
+                var settingsOpen by rememberSaveable { mutableStateOf(false) }
                 var pageSoundEnabled by remember { mutableStateOf(preferences.getBoolean("page_sound", true)) }
                 val pageSound = remember { PageTurnSound(applicationContext) }
                 val eraserSound = remember { EraserMotionSound(applicationContext) }
@@ -143,21 +138,16 @@ class MainActivity : ComponentActivity() {
                         eraserSound.close()
                     }
                 }
-                SideEffect {
-                    val barsController = WindowCompat.getInsetsController(window, window.decorView)
-                    barsController.isAppearanceLightStatusBars = !palette.isDark
-                    barsController.isAppearanceLightNavigationBars = !palette.isDark
-                }
                 var colors by remember {
                     mutableStateOf(BrushKind.entries.map { preferences.getInt("ink_" + it.name, it.defaultColor) })
                 }
                 var markerIntensity by remember { mutableFloatStateOf(preferences.getFloat("marker_intensity", 0.37f)) }
                 var pageCurlEnabled by remember { mutableStateOf(preferences.getBoolean("page_curl", true)) }
-                val scheme = remember(palette) { palette.colors() }
+                val scheme = notebookColors
                 MaterialTheme(colorScheme = scheme) {
                     val updates = rememberCadernoUpdates(updateRequest)
                     Surface(Modifier.fillMaxSize(), color = scheme.background) {
-                        Notebook(store, { paletteOpen = true }, colors, updates, pageCurlEnabled, markerIntensity, { intensity ->
+                        Notebook(store, { settingsOpen = true }, colors, updates, pageCurlEnabled, markerIntensity, { intensity ->
                             markerIntensity = intensity
                             preferences.edit().putFloat("marker_intensity", intensity).apply()
                         },
@@ -167,11 +157,8 @@ class MainActivity : ComponentActivity() {
                             preferences.edit().putInt("ink_" + brush.name, color).apply()
                         }
                     }
-                    if (paletteOpen) {
-                        AppearanceDialog(palette, onSelect = {
-                            palette = it
-                            preferences.edit().putString("palette", it.name).apply()
-                        }, ambientEnabled = ambientEnabled, onAmbientChange = {
+                    if (settingsOpen) {
+                        AppearanceDialog(ambientEnabled = ambientEnabled, onAmbientChange = {
                             ambientEnabled = it
                             preferences.edit().putBoolean("ambient_sound", it).apply()
                         }, ambientTrack = ambientTrack, onAmbientTrackChange = {
@@ -189,7 +176,7 @@ class MainActivity : ComponentActivity() {
                         }, pageCurlEnabled = pageCurlEnabled, onPageCurlChange = {
                             pageCurlEnabled = it
                             preferences.edit().putBoolean("page_curl", it).apply()
-                        }, onUpdates = { paletteOpen = false; updates.check() }, onDismiss = { paletteOpen = false })
+                        }, onUpdates = { settingsOpen = false; updates.check() }, onDismiss = { settingsOpen = false })
                     }
                 }
             }
@@ -208,7 +195,7 @@ private fun Notebook(
     var creating by rememberSaveable { mutableStateOf(false) }
     var galleryId by rememberSaveable { mutableStateOf<String?>(null) }
     var initialPage by rememberSaveable { mutableIntStateOf(0) }
-    val themeCover = MaterialTheme.colorScheme.primary.toArgb()
+    val themeCover = CoverStyle.BRONZE.accent.toArgb()
     var coverDraft by rememberSaveable { mutableIntStateOf(themeCover) }
     var importOnOpen by rememberSaveable { mutableStateOf(false) }
     var trashOpen by rememberSaveable { mutableStateOf(false) }
@@ -446,45 +433,39 @@ private fun Library(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 50.dp, bottomEnd = 24.dp, bottomStart = 14.dp)
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Anotações à mão", style = MaterialTheme.typography.bodyLarge)
-                        Button(onClick = onNew) { Text("Nova nota") }
-                    }
-                }
+                LibrarySummary(notes.size, notes.sumOf { it.filledPageCount }, onNew)
             }
             if (notes.isEmpty()) {
                 item { Text("Crie uma nota para começar a escrever.", Modifier.padding(8.dp)) }
+            } else {
+                item {
+                    Text("Minhas notas", style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                }
             }
             items(notes, key = Note::id) { note ->
                 val label = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(note.updated))
                 Card(onClick = { onOpen(note) }, enabled = !busy, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     var menuOpen by remember { mutableStateOf(false) }
-                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).heightIn(min = 76.dp),
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).heightIn(min = 94.dp),
                         verticalAlignment = Alignment.CenterVertically) {
+                        CoverThumbnail(note, !busy) { onPreview(note) }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(note.displayTitle, style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val filled = note.filledPageCount
+                            Text(if (filled == 1) "1 página" else "$filled páginas",
+                                modifier = Modifier.clickable(enabled = !busy, onClickLabel = "Abrir prévia") { onPreview(note) },
+                                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                            Text(label, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         IconToggleButton(checked = note.bookmarked, enabled = !busy, onCheckedChange = { onBookmark(note) }) {
                             Icon(painterResource(if (note.bookmarked) R.drawable.ic_pinned_note else R.drawable.ic_bookmark_note),
                                 contentDescription = if (note.bookmarked) "Desafixar nota" else "Fixar nota",
                                 tint = if (note.bookmarked) MaterialTheme.colorScheme.primary else LocalContentColor.current)
-                        }
-                        Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(note.displayTitle, style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(label, style = MaterialTheme.typography.bodySmall)
-                        }
-                        Column(Modifier.widthIn(min = 56.dp).clickable(enabled = !busy) { onPreview(note) }.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            val paper = note.paperFor(0).type
-                            Icon(painterResource(paper.icon), contentDescription = "Prévia do caderno",
-                                tint = MaterialTheme.colorScheme.primary)
-                            val filled = note.filledPageCount
-                            Text(if (filled == 1) "1 página" else "$filled páginas",
-                                style = MaterialTheme.typography.labelSmall)
                         }
                         Box {
                             IconButton(enabled = !busy, onClick = { menuOpen = true }) {
@@ -509,23 +490,25 @@ private fun Library(
                 }
             }
         }
-        Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
-            shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
+        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
             if (updates.available == null) {
-                Text("Versão ${updates.version}", Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                Text("Versão ${updates.version}", Modifier.weight(1f).padding(vertical = 12.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelMedium)
             } else {
-                TextButton(onClick = updates.install) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Versão ${updates.version}", style = MaterialTheme.typography.labelSmall)
-                        Text("Atualização ${updates.available} disponível")
-                    }
+                FilledTonalButton(onClick = updates.install, modifier = Modifier.weight(1f)) {
+                    Text("Atualizar para ${updates.available}")
                 }
             }
-        }
-        if (hasTrash) {
-            FloatingActionButton(onClick = onTrash, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
-                Icon(painterResource(R.drawable.ic_delete_note), contentDescription = "Abrir lixeira")
+            if (hasTrash) {
+                TextButton(onClick = onTrash) {
+                    Icon(painterResource(R.drawable.ic_delete_note), null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Lixeira")
+                }
             }
         }
     }
@@ -729,7 +712,9 @@ private fun NoteEditor(
                     Icon(painterResource(R.drawable.ic_add_source), contentDescription = "Adicionar fonte")
                 }
                 SettingsButton(onAppearance)
-                TextButton(onClick = { deleting = true }) { Text("Excluir") }
+                IconButton(onClick = { deleting = true }) {
+                    Icon(painterResource(R.drawable.ic_delete_note), "Excluir nota", tint = MaterialTheme.colorScheme.error)
+                }
             }
         }
         val scroll = rememberScrollState()
@@ -738,10 +723,17 @@ private fun NoteEditor(
             OutlinedTextField(
                 value = note.title, onValueChange = { value -> update { it.copy(title = value) } },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text("Título") }, shape = RoundedCornerShape(18.dp)
+                label = { Text("Título") }, shape = RoundedCornerShape(18.dp),
+                textStyle = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedBorderColor = Color.Transparent
+                )
             )
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1081,7 +1073,7 @@ private fun ActiveTool(kind: BrushKind, erasing: Boolean, inkColor: Int, sourceT
 
 @Composable
 private fun SettingsButton(onClick: () -> Unit) {
-    IconButton(onClick = onClick) {
+    FilledTonalIconButton(onClick = onClick) {
         Icon(painterResource(R.drawable.ic_settings), contentDescription = "Configurações")
     }
 }

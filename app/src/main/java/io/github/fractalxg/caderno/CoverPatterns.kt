@@ -11,10 +11,34 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
+// Keep the order stable. Pattern seeds and legacy cover colors depend on it.
+internal enum class CoverStyle(val title: String, val accent: Color, val tint: Color, val background: Color, val ocean: Boolean = false) {
+    LAVENDER("Nebulosa", Color(0xFF6750A4), Color(0xFFE5D9FC), Color(0xFFF8F3FF)),
+    COBALT("Terra em órbita", Color(0xFF255D99), Color(0xFFC5E4FA), Color(0xFFECF7FF)),
+    PEONY("Aurora", Color(0xFF246B53), Color(0xFFD5E3C2), Color(0xFFF2FAE9)),
+    GRAPHITE("Lua", Color(0xFF4C545D), Color(0xFFD9DFE3), Color(0xFFF1F4F5)),
+    APRICOT("Marte", Color(0xFF9B432D), Color(0xFFF8C8B3), Color(0xFFFFF2EA)),
+    OCEAN("Maré", Color(0xFF007E92), Color(0xFFBAF0F3), Color(0xFFE9FAFB), ocean = true),
+    FOREST("Erva-marinha", Color(0xFF516A25), Color(0xFFDCE8AE), Color(0xFFF5F8E7), ocean = true),
+    TERRACOTTA("Coral", Color(0xFFAD3154), Color(0xFFFCCBDA), Color(0xFFFFF0F4), ocean = true),
+    JUNIPER("Laguna", Color(0xFF00735E), Color(0xFFB4E9CE), Color(0xFFEAFBF3), ocean = true),
+    HONEY("Areia", Color(0xFF846000), Color(0xFFFFE3A0), Color(0xFFFFF9E9), ocean = true),
+    MIDNIGHT("Via Láctea", Color(0xFF9CAEFF), Color(0xFF2B356C), Color(0xFF121633)),
+    PLUM("Pulsar", Color(0xFFCE94FA), Color(0xFF4D2266), Color(0xFF231234)),
+    EMBER("Supernova", Color(0xFFFF9678), Color(0xFF6A2623), Color(0xFF351618)),
+    ONYX("Eclipse", Color(0xFFF0F2FF), Color(0xFF323746), Color(0xFF161820)),
+    INDIGO("Saturno", Color(0xFFFFE0A9), Color(0xFF513842), Color(0xFF27202D)),
+    PINE("Floresta de algas", Color(0xFF9CDA86), Color(0xFF264D26), Color(0xFF102415), ocean = true),
+    AUBERGINE("Anêmona", Color(0xFFFFA1CB), Color(0xFF5F264A), Color(0xFF35152B), ocean = true),
+    DEEP_TEAL("Abismo", Color(0xFF67C6FF), Color(0xFF123E63), Color(0xFF091B30), ocean = true),
+    WINE("Recife ao anoitecer", Color(0xFFFFA495), Color(0xFF245A58), Color(0xFF092F2D), ocean = true),
+    BRONZE("Costa noturna", Color(0xFF7FE3D4), Color(0xFF234B55), Color(0xFF12272E), ocean = true)
+}
+
 internal enum class CoverFinish(val label: String) {
     BACKGROUND("Fundo"), SURFACE("Tonal"), ACCENT("Destaque");
 
-    fun color(palette: AppPalette): Color = when (this) {
+    fun color(palette: CoverStyle): Color = when (this) {
         BACKGROUND -> palette.background
         SURFACE -> palette.tint
         ACCENT -> palette.accent
@@ -23,7 +47,7 @@ internal enum class CoverFinish(val label: String) {
 
 private data class CoverMark(val points: List<Offset>, val strength: Float, val filled: Boolean = false)
 
-private val coverPatterns = AppPalette.entries.associateWith { palette ->
+private val coverPatterns = CoverStyle.entries.associateWith { palette ->
     val random = Random(310 + palette.ordinal)
     fun point(x: Float, y: Float) = Offset(x, y)
     fun curve(count: Int = 36, step: (Float) -> Offset) = List(count + 1) { step(it.toFloat() / count) }
@@ -93,46 +117,46 @@ private val coverPatterns = AppPalette.entries.associateWith { palette ->
         }
     }
     when (palette) {
-        AppPalette.LAVENDER -> waves(10, 0.048f, 7f) + speckles(18)
-        AppPalette.COBALT -> listOf(CoverMark(oval(0.5f,0.48f,0.31f,0.28f),0.26f)) +
+        CoverStyle.LAVENDER -> waves(10, 0.048f, 7f) + speckles(18)
+        CoverStyle.COBALT -> listOf(CoverMark(oval(0.5f,0.48f,0.31f,0.28f),0.26f)) +
             List(5) { CoverMark(oval(0.5f,0.48f,0.31f,0.05f + it * 0.037f,0.35f),0.15f) }
-        AppPalette.PEONY -> waves(13, 0.11f, 4f)
-        AppPalette.GRAPHITE -> List(12) {
+        CoverStyle.PEONY -> waves(13, 0.11f, 4f)
+        CoverStyle.GRAPHITE -> List(12) {
             val x = 0.15f + random.nextFloat() * 0.70f
             val y = 0.14f + random.nextFloat() * 0.72f
             CoverMark(oval(x,y,0.028f + random.nextFloat() * 0.034f,0.03f),0.21f)
         }
-        AppPalette.APRICOT -> waves(6, 0.06f, 5f) + speckles(35)
-        AppPalette.OCEAN -> waves(7, 0.04f, 12f)
-        AppPalette.FOREST -> branches(5, true)
-        AppPalette.TERRACOTTA -> branches(4, false) + speckles(14)
-        AppPalette.JUNIPER -> List(9) {
+        CoverStyle.APRICOT -> waves(6, 0.06f, 5f) + speckles(35)
+        CoverStyle.OCEAN -> waves(7, 0.04f, 12f)
+        CoverStyle.FOREST -> branches(5, true)
+        CoverStyle.TERRACOTTA -> branches(4, false) + speckles(14)
+        CoverStyle.JUNIPER -> List(9) {
             CoverMark(oval(0.47f,0.54f,0.05f + it*0.039f,0.028f + it*0.025f,-0.18f),0.20f)
         }
-        AppPalette.HONEY -> waves(16, 0.015f, 9f)
-        AppPalette.MIDNIGHT -> speckles(62, band = true)
-        AppPalette.PLUM -> List(5) { CoverMark(oval(0.50f,0.50f,0.10f + it*0.051f,0.035f + it*0.031f,-0.85f),0.23f) }
-        AppPalette.EMBER -> List(18) { i ->
+        CoverStyle.HONEY -> waves(16, 0.015f, 9f)
+        CoverStyle.MIDNIGHT -> speckles(62, band = true)
+        CoverStyle.PLUM -> List(5) { CoverMark(oval(0.50f,0.50f,0.10f + it*0.051f,0.035f + it*0.031f,-0.85f),0.23f) }
+        CoverStyle.EMBER -> List(18) { i ->
             val a = i * PI.toFloat() / 9f
             CoverMark(curve { t -> point(0.5f + cos(a + t * 0.42f) * t * 0.35f,
                 0.5f + sin(a + t * 0.42f) * t * (0.28f + (i % 4) * 0.032f)) }, 0.20f)
         }
-        AppPalette.ONYX -> List(7) { CoverMark(oval(0.52f,0.49f,0.20f + it * 0.017f,0.19f + it * 0.020f),0.17f) } + speckles(13)
-        AppPalette.INDIGO -> listOf(CoverMark(oval(0.50f,0.48f,0.16f,0.16f),0.24f)) +
+        CoverStyle.ONYX -> List(7) { CoverMark(oval(0.52f,0.49f,0.20f + it * 0.017f,0.19f + it * 0.020f),0.17f) } + speckles(13)
+        CoverStyle.INDIGO -> listOf(CoverMark(oval(0.50f,0.48f,0.16f,0.16f),0.24f)) +
             List(9) { CoverMark(oval(0.50f,0.50f,0.22f + it*0.016f,0.043f + it*0.004f,-0.45f),0.19f) }
-        AppPalette.PINE -> kelp()
-        AppPalette.AUBERGINE -> List(20) { i ->
+        CoverStyle.PINE -> kelp()
+        CoverStyle.AUBERGINE -> List(20) { i ->
             val x = 0.15f + (i % 5) * 0.17f
             val y = 0.19f + (i / 5) * 0.19f
             CoverMark(oval(x,y,0.045f + (i%3)*0.006f,0.040f),0.19f)
         }
-        AppPalette.DEEP_TEAL -> speckles(68)
-        AppPalette.WINE -> reef() + speckles(20)
-        AppPalette.BRONZE -> waves(10, 0.035f, 13f) + speckles(18, band = true)
+        CoverStyle.DEEP_TEAL -> speckles(68)
+        CoverStyle.WINE -> reef() + speckles(20)
+        CoverStyle.BRONZE -> waves(10, 0.035f, 13f) + speckles(18, band = true)
     }
 }
 
-private val finishPatterns = AppPalette.entries.associateWith { palette ->
+private val finishPatterns = CoverStyle.entries.associateWith { palette ->
     val offset = palette.ordinal * 0.57f
     val backgroundRandom = Random(761 + palette.ordinal * 29)
     val background = List(50) {
@@ -163,7 +187,7 @@ private val finishPatterns = AppPalette.entries.associateWith { palette ->
         CoverFinish.ACCENT to coverPatterns.getValue(palette))
 }
 
-internal fun DrawScope.drawCoverPattern(palette: AppPalette, base: Color, lineWidth: Float, finish: CoverFinish = CoverFinish.ACCENT,
+internal fun DrawScope.drawCoverPattern(palette: CoverStyle, base: Color, lineWidth: Float, finish: CoverFinish = CoverFinish.ACCENT,
                                        contrast: Float = 1f,
                                        project: (Offset) -> Offset) {
     val tone = if (base.luminance() < 0.38f) Color.White else Color(0xFF232039)

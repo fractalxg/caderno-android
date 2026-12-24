@@ -44,15 +44,15 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.withContext
 
-private val legacyCoverColors = AppPalette.entries.zip(listOf(
+private val legacyCoverColors = CoverStyle.entries.zip(listOf(
         0xFF593782, 0xFF15264F, 0xFF32634F, 0xFF4B5059, 0xFFA7412D,
         0xFF156C91, 0xFF79842C, 0xFFB43876, 0xFF167978, 0xFFC58132,
         0xFF6A84DA, 0xFFAA79DA, 0xFFFF623D, 0xFFF0EEE4, 0xFFD7B565,
         0xFFA7D860, 0xFFF496C4, 0xFF7CC4F7, 0xFF823C39, 0xFF86E3CF
     )).associate { (palette, swatch) -> palette to swatch.toInt() }
 
-internal fun findCoverFinish(color: Int): Pair<AppPalette, CoverFinish>? {
-    for (palette in AppPalette.entries) {
+internal fun findCoverFinish(color: Int): Pair<CoverStyle, CoverFinish>? {
+    for (palette in CoverStyle.entries) {
         val finish = CoverFinish.entries.firstOrNull { it.color(palette).toArgb() == color }
         if (finish != null) return palette to finish
     }
@@ -72,7 +72,7 @@ internal fun CoverPicker(color: Int, paper: PaperType, onColor: (Int) -> Unit) {
         Text(if (selectedTitle == null) "Trocar cor da capa" else "Capa · $selectedTitle")
     }
     if (choosing) Column(Modifier.fillMaxWidth()) {
-        AppPalette.entries.forEach { palette ->
+        CoverStyle.entries.forEach { palette ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(palette.title, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
                 CoverFinish.entries.forEach { type ->
