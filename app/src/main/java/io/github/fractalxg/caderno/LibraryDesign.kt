@@ -9,15 +9,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,12 +58,11 @@ internal fun LibrarySummary(notes: Int, pages: Int, onNew: () -> Unit) {
 internal fun CoverThumbnail(note: Note, enabled: Boolean, onPreview: () -> Unit) {
     val base = Color(note.coverColor)
     val finish = remember(note.coverColor) { findCoverFinish(note.coverColor) }
-    val ink = if (base.luminance() > 0.35f) Color.Black else Color.White
     val shape = RoundedCornerShape(4.dp, 10.dp, 10.dp, 4.dp)
     Box(Modifier.size(50.dp, 66.dp).clip(shape).background(base)
         .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
-        .clickable(enabled = enabled, role = Role.Button, onClick = onPreview),
-        contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = "Prévia de ${note.displayTitle}" }
+        .clickable(enabled = enabled, role = Role.Button, onClick = onPreview)) {
         Canvas(Modifier.matchParentSize()) {
             finish?.let { (style, type) ->
                 drawCoverPattern(style, base, 0.8.dp.toPx(), type) {
@@ -74,7 +73,5 @@ internal fun CoverThumbnail(note: Note, enabled: Boolean, onPreview: () -> Unit)
             drawLine(Color.Black.copy(alpha = 0.25f), Offset(spine, 0f),
                 Offset(spine, size.height), 1.5.dp.toPx())
         }
-        Icon(painterResource(note.paperFor(0).type.icon), "Prévia de ${note.displayTitle}",
-            Modifier.padding(start = 5.dp).size(22.dp), tint = ink)
     }
 }
